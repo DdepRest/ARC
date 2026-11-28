@@ -934,53 +934,83 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       expect(procHotStub.uniforms.uHotGain.value).toBeCloseTo(expectedGain, 4);
     }
 
-    // 2. Coupled 3-Zone Thermal Separation (Preventing Double Darkening)
+    // 2. Coupled 3-Zone Thermal Separation (Deterministic Local-Space -> Shader UV -> CanvasTexture Sampling)
     clearStaticTextureCache();
-    const thermalTex = createCoreThermalTexture(256);
+    const texSize = 256;
+    const thermalTex = createCoreThermalTexture(texSize);
+    expect(thermalTex.flipY).toBe(true);
     const thermalData = (thermalTex.image as any).__imageData as Uint8ClampedArray;
-    const computeMapHeatAtPixel = (px: number, py: number): number => {
-      const idx = (py * 256 + px) * 4;
-      const rNorm = thermalData[idx] / 255;
-      const gNorm = thermalData[idx + 1] / 255;
-      const bNorm = thermalData[idx + 2] / 255;
-      return Math.max(0, Math.min(1, rNorm * 0.36 + gNorm * 0.44 + bNorm * 0.20));
+    const crimsonHue: [number, number, number] = [1.0, 0.013, 0.027];
+
+    const sampleThermalAtLocalPoint = (localX: number, localY: number) => {
+      const rhoTri = evaluateTriangularCoreRadius(localX, localY);
+      const u = Math.max(0.01, Math.min(0.99, 0.5 + localX * 0.46));
+      const v = Math.max(0.01, Math.min(0.99, 0.5 + localY * 0.46));
+      const normY = thermalTex.flipY ? 1.0 - v : v;
+      const px = Math.min(texSize - 1, Math.max(0, Math.floor(u * texSize)));
+      const py = Math.min(texSize - 1, Math.max(0, Math.floor(normY * texSize)));
+      const idx = (py * texSize + px) * 4;
+      const r = thermalData[idx];
+      const g = thermalData[idx + 1];
+      const b = thermalData[idx + 2];
+      const mapHeat = Math.max(
+        0,
+        Math.min(1, (r / 255) * 0.36 + (g / 255) * 0.44 + (b / 255) * 0.20)
+      );
+      const coupledHeat = evaluateCoreThermalHeat(rhoTri, mapHeat, 0.46, 1.0);
+      const rampRgb = evaluateThermalRampRgb(coupledHeat, crimsonHue);
+      return { localX, localY, rhoTri, u, v, px, py, r, g, b, mapHeat, coupledHeat, rampRgb };
     };
 
-    // Center pixel (128, 128): warm ivory (moderated blue <= 190, not pure-white 230)
-    const centerTIdx = (128 * 256 + 128) * 4;
-    expect(thermalData[centerTIdx]).toBe(255);
-    expect(thermalData[centerTIdx + 2]).toBeLessThanOrEqual(190);
-    // Mid-zone pixel (r = 0.22 / 0.54 -> UV offset = round((0.22/0.54) * 0.46 * 256) = 48): full red/orange preserved
-    const midPx = 128 + Math.round((0.22 / 0.54) * 0.46 * 256);
-    const midTIdx = (128 * 256 + midPx) * 4;
-    expect(thermalData[midTIdx]).toBeGreaterThan(220);
-    expect(thermalData[midTIdx + 1]).toBeGreaterThan(80);
-    // Outer boundary pixel (effR ~ 0.86 -> x = 128 + 110 = 238, y = 128): dark crimson boundary
-    const outerTIdx = (128 * 256 + 238) * 4;
-    expect(thermalData[outerTIdx]).toBeLessThan(145);
-    expect(thermalData[outerTIdx + 1]).toBeLessThan(20);
+    const centerSample = sampleThermalAtLocalPoint(0, 0);
+    const edgeMidpointSamples = [
+      sampleThermalAtLocalPoint(0, 0.5),
+      sampleThermalAtLocalPoint(0.4330127, -0.25),
+      sampleThermalAtLocalPoint(-0.4330127, -0.25),
+    ];
+    const vertexSamples = [
+      sampleThermalAtLocalPoint(0, -1),
+      sampleThermalAtLocalPoint(0.8660254, 0.5),
+      sampleThermalAtLocalPoint(-0.8660254, 0.5),
+    ];
 
-    // Feed actual texture-derived arcMapHeat into evaluateCoreThermalHeat to verify zero double darkening
-    const mapHeatCenter = computeMapHeatAtPixel(128, 128);
-    const mapHeatMid = computeMapHeatAtPixel(midPx, 128);
-    const mapHeatOuter = computeMapHeatAtPixel(238, 128);
+    // Center (0, 0): warm ivory (moderated blue <= 190, not pure-white 230) and strong coupled core heat
+    expect(centerSample.rhoTri).toBeCloseTo(0.0, 5);
+    expect(centerSample.r).toBe(255);
+    expect(centerSample.b).toBeLessThanOrEqual(190);
+    expect(centerSample.mapHeat).toBeGreaterThan(0.88);
+    expect(centerSample.coupledHeat).toBeGreaterThan(0.88);
 
-    const coupledCenterHeat = evaluateCoreThermalHeat(0.0, mapHeatCenter, 0.46, 1.0);
-    const coupledMidHeat = evaluateCoreThermalHeat(0.5, mapHeatMid, 0.46, 1.0);
-    const coupledOuterHeat = evaluateCoreThermalHeat(1.0, mapHeatOuter, 0.46, 1.0);
+    // Three edge midpoints: rhoTri === 1.0 on triangular perimeter; UV at radial 0.5 samples saturated red/orange transition band
+    for (const edgeSample of edgeMidpointSamples) {
+      expect(edgeSample.rhoTri).toBeCloseTo(1.0, 5);
+      expect(edgeSample.r).toBeGreaterThanOrEqual(245);
+      expect(edgeSample.g).toBeGreaterThanOrEqual(100);
+      expect(edgeSample.b).toBeLessThanOrEqual(75);
+      expect(edgeSample.mapHeat).toBeGreaterThanOrEqual(0.55);
+      expect(edgeSample.mapHeat).toBeLessThanOrEqual(0.70);
+      expect(edgeSample.coupledHeat).toBeGreaterThanOrEqual(0.21);
+      expect(edgeSample.coupledHeat).toBeLessThanOrEqual(0.25);
+      expect(edgeSample.coupledHeat).toBeLessThan(centerSample.coupledHeat);
 
-    expect(coupledCenterHeat).toBeGreaterThan(0.88);
-    // Mid-zone stays firmly centered in the saturated red/orange transition [0.48, 0.58] (no double darkening!)
-    expect(coupledMidHeat).toBeGreaterThanOrEqual(0.48);
-    expect(coupledMidHeat).toBeLessThanOrEqual(0.58);
-    // Outer boundary drops cleanly into the dark crimson stop (< 0.16)
-    expect(coupledOuterHeat).toBeLessThan(0.16);
+      const transitionRamp = evaluateThermalRampRgb(edgeSample.mapHeat, crimsonHue);
+      expect(transitionRamp[0]).toBeGreaterThan(0.95);
+      expect(transitionRamp[0] / Math.max(0.01, transitionRamp[2])).toBeGreaterThan(6.5);
+      expect(edgeSample.rampRgb[0] / Math.max(0.01, edgeSample.rampRgb[2])).toBeGreaterThan(6.5);
+    }
 
-    // Chromaticity saturation in mid/upper-mid transition (R / B > 6.5)
-    const crimsonHue: [number, number, number] = [1.0, 0.013, 0.027];
-    const midRamp = evaluateThermalRampRgb(coupledMidHeat, crimsonHue);
-    expect(midRamp[0]).toBeGreaterThan(0.95);
-    expect(midRamp[0] / Math.max(0.01, midRamp[2])).toBeGreaterThan(6.5);
+    // Three vertices: rhoTri === 1.0 at triangle corners; UV at radial 1.0 samples dark crimson outer boundary
+    for (const vertexSample of vertexSamples) {
+      expect(vertexSample.rhoTri).toBeCloseTo(1.0, 5);
+      expect(vertexSample.r).toBeLessThan(145);
+      expect(vertexSample.g).toBeLessThan(20);
+      expect(vertexSample.b).toBeLessThan(20);
+      expect(vertexSample.mapHeat).toBeLessThan(0.06);
+      expect(vertexSample.coupledHeat).toBeLessThan(0.12);
+      for (const edgeSample of edgeMidpointSamples) {
+        expect(vertexSample.coupledHeat).toBeLessThan(edgeSample.coupledHeat);
+      }
+    }
 
     // 3. Local A / R / C Glyph Contrast & Non-Emissive Bounds
     clearStaticTextureCache();
