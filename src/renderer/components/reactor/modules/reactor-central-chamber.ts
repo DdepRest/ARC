@@ -163,7 +163,7 @@ export function buildCentralChamber(
     cornerGroup.add(diodeMesh);
     portDiodeMeshes.push(diodeMesh);
 
-    const vertexLight = new THREE.PointLight(materials.currentColor.getHex(), 0.26, 4.2, 2.1);
+    const vertexLight = new THREE.PointLight(materials.currentColor.getHex(), 0.42, 4.8, 1.70);
     vertexLight.position.set(v.x, v.y, v.z + 0.36);
     vertexLight.name = `arc-vertex-light-${i}`;
     group.add(vertexLight);
@@ -291,10 +291,10 @@ export function buildCentralChamber(
   innerTriWireMesh.renderOrder = 5;
   group.add(innerTriWireMesh);
 
-  const coreSpillLight = new THREE.PointLight(materials.currentColor.getHex(), 0.0, 3.8, 1.8);
+  const coreSpillLight = new THREE.PointLight(materials.currentColor.getHex(), 0.0, 5.4, 1.50);
   coreSpillLight.name = "arc-core-spill-light";
   coreSpillLight.castShadow = false;
-  coreSpillLight.position.set(0, 0, -0.18);
+  coreSpillLight.position.set(0, 0, -0.06);
   group.add(coreSpillLight);
 
   // LAYER 6: Recessed Armored Optical Protective Glass Viewport + 3 Retaining Clips

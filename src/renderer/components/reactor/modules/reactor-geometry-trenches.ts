@@ -226,10 +226,21 @@ export function buildTrenches(
     }
 
     // Localized red channel fill light illuminating nearby channel walls, bevels & connectors
-    const softGlowLight = new THREE.PointLight(materials.currentColor.getHex(), 0.26, 3.3, 2.0);
-    softGlowLight.position.set(0, apothem, 0.22);
+    const softGlowLight = new THREE.PointLight(materials.currentColor.getHex(), 0.68, 4.8, 1.60);
+    softGlowLight.name = `arc-trench-light-${i}`;
+    softGlowLight.position.set(0, apothem, 0.24);
     edgeGroup.add(softGlowLight);
     lighting.trenchLights.push(softGlowLight);
+
+    const rectLight = lighting.trenchRectLights?.[i];
+    if (rectLight) {
+      rectLight.position.set(0, apothem, 0.25);
+      edgeGroup.add(rectLight);
+      edgeGroup.updateMatrixWorld(true);
+      rectLight.up.set(-Math.sin(mod.edgeAngle), Math.cos(mod.edgeAngle), 0);
+      const worldTarget = edgeGroup.localToWorld(new THREE.Vector3(0, apothem + 0.85, 0.08));
+      rectLight.lookAt(worldTarget);
+    }
 
     reactorGroup.add(edgeGroup);
   });

@@ -17,11 +17,21 @@ export type CorePlasmaShaderMode = 'eco' | 'balanced' | 'cinematic';
 
 export type CorePlasmaMaterialSet = CorePlasmaMaterialTargets;
 
+export interface CorePlasmaDynamicEnergyInput {
+  time?: number;
+  audioLevel?: number;
+  emissiveGain?: number;
+  hotGain?: number;
+  envelopeGain?: number;
+  vortexGain?: number;
+}
+
 export interface CorePlasmaController {
   thermalMap: THREE.CanvasTexture;
   hotCoreMap: THREE.CanvasTexture;
   outerEnvelopeMap: THREE.CanvasTexture;
   getMode: () => CorePlasmaShaderMode;
+  updateDynamicEnergy: (input: CorePlasmaDynamicEnergyInput) => void;
   applyGraphicsConfig: (
     config: GraphicsConfig,
     maxAniso: number,
@@ -255,11 +265,33 @@ export function createCorePlasmaController(
     applyMode(resolveCorePlasmaMode(config));
   };
 
+  const updateDynamicEnergy = (input: CorePlasmaDynamicEnergyInput) => {
+    if (typeof input.emissiveGain === 'number' && Number.isFinite(input.emissiveGain)) {
+      uniforms.body.uEmissiveGain.value = Math.max(0.0, Math.min(2.65, input.emissiveGain));
+    }
+    if (typeof input.hotGain === 'number' && Number.isFinite(input.hotGain)) {
+      uniforms.hotCore.uHotGain.value = Math.max(0.0, Math.min(2.10, input.hotGain));
+    }
+    if (typeof input.envelopeGain === 'number' && Number.isFinite(input.envelopeGain)) {
+      uniforms.envelope.uEnvelopeGain.value = Math.max(0.0, Math.min(1.95, input.envelopeGain));
+    }
+    if (typeof input.vortexGain === 'number' && Number.isFinite(input.vortexGain)) {
+      uniforms.vortex.uVortexGain.value = Math.max(0.0, Math.min(1.85, input.vortexGain));
+    }
+    if (activeMode === 'eco' && typeof input.emissiveGain === 'number' && input.emissiveGain > 0.01) {
+      materials.singularityCoreEmissiveMat.emissiveIntensity = Math.max(
+        materials.singularityCoreEmissiveMat.emissiveIntensity,
+        Math.min(1.72, 0.78 * input.emissiveGain)
+      );
+    }
+  };
+
   return {
     thermalMap,
     hotCoreMap,
     outerEnvelopeMap,
     getMode: () => activeMode ?? 'eco',
+    updateDynamicEnergy,
     applyGraphicsConfig,
   };
 }

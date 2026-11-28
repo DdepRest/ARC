@@ -52,13 +52,13 @@ export const STATE_SIGNATURES: Record<string, ReactorSignatureVector> = {
     apertureOpen: 0.4,
   },
   listening: {
-    glowIntensity: 0.8,
-    zoneFocus: { core: 0.8, lattice: 1.0, trench: 0.4, rings: 0.25, particles: 0.3 },
-    runnerSpeed: 0.8,
+    glowIntensity: 0.88,
+    zoneFocus: { core: 1.0, lattice: 1.0, trench: 0.72, rings: 0.45, particles: 0.92 },
+    runnerSpeed: 0.85,
     runnerDirection: -1, // INWARD conduit flow
-    particleEmission: 0.45,
+    particleEmission: 0.88,
     dustDriftVector: { x: 0.0, y: 0.0, z: -0.25, pullTowardsCenter: true }, // Inward gravitational pull
-    turbineRPM: 0.6,
+    turbineRPM: 0.65,
     pulseRate: 0.8,
     pulsePattern: 'regular',
     dataNodesActivity: 0.15,

@@ -28,6 +28,8 @@ import {
   type AudioBands,
   type ReactorVisualTargets,
 } from "../reactorMetrics";
+import { createReactorEnergyIlluminationController } from "./reactor-energy-illumination";
+import { createReactorParticleFlowController } from "./reactor-particle-flow";
 
 export interface ReactorStateDriverParams {
   scene: THREE.Scene;
@@ -212,6 +214,7 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
   let innerTriWireMesh: THREE.Mesh | null = null;
   let hudLensMesh: THREE.Mesh | null = null;
   let coreSpillLight: THREE.PointLight | null = null;
+  let volumetricRaysMesh: THREE.Mesh | null = null;
   const conduitRunners: THREE.Mesh[] = [];
   const portDiodes: THREE.Mesh[] = [];
   const bearingIndicators: THREE.Mesh[] = [];
@@ -269,6 +272,7 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     if (child.name === "arc-inner-wire-triangle") innerTriWireMesh = child as THREE.Mesh;
     if (child.name === "arc-core-hud-lens") hudLensMesh = child as THREE.Mesh;
     if (child.name === "arc-core-spill-light") coreSpillLight = child as THREE.PointLight;
+    if (child.name === "arc-core-volumetric-rays") volumetricRaysMesh = child as THREE.Mesh;
     if (child.name.startsWith("arc-conduit-runner-")) conduitRunners.push(child as THREE.Mesh);
     if (child.name.startsWith("arc-inner-plasma-tube-")) {
       const idx = parseInt(child.name.replace("arc-inner-plasma-tube-", ""), 10);
@@ -306,6 +310,21 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       screen: node.getObjectByName(`arc-node-screen-${idx}`) as THREE.Mesh,
       led: node.getObjectByName(`arc-node-led-${idx}`) as THREE.Mesh,
     });
+  });
+
+  const energyIllumination = createReactorEnergyIlluminationController({
+    materials,
+    lighting,
+    postfx,
+    coreSpillLight,
+    volumetricRaysMesh,
+    vertexLights,
+    outerClampLights,
+  });
+
+  const particleFlow = createReactorParticleFlowController({
+    particles,
+    coreMotesObj,
   });
 
   // Viewport-aware reactor scale helper: increases displayed reactor scale by ~10% (8-12% target)
@@ -392,17 +411,18 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       fpsTime = perfNow;
 
       const sparkDraw = particles.sparksSystem && particles.sparksSystem.visible ? particles.sparksSystem.geometry.drawRange.count : 0;
+      const energySparkDraw = particles.energySparksSystem && particles.energySparksSystem.visible ? particles.energySparksSystem.geometry.drawRange.count : 0;
       const dustDraw = particles.dustParticles && particles.dustParticles.visible ? particles.dustParticles.geometry.drawRange.count : 0;
-      const bokehObj = particles.sparksSystem?.userData?.bokehSystem as THREE.Points | undefined;
+      const bokehObj = particles.bokehSystem || (particles.sparksSystem?.userData?.bokehSystem as THREE.Points | undefined);
       const bokehDraw = bokehObj && bokehObj.visible ? bokehObj.geometry.drawRange.count : 0;
       const activeTotalParticles =
         particles.sparksSystem && !particles.sparksSystem.visible
           ? 0
           : sparkDraw > 0 && sparkDraw < 99999
-            ? sparkDraw + dustDraw + bokehDraw
+            ? sparkDraw + energySparkDraw + dustDraw + bokehDraw
             : diagFlags.useLegacyParticleBudget
               ? 88
-              : 204;
+              : 450;
 
       const measuredFps = Math.round(currentFps);
       const measuredFrameTime = parseFloat((1000 / Math.max(1, currentFps)).toFixed(1));
@@ -492,20 +512,15 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     const activeColor = materials.currentColor;
 
     const rawAudio = getAudioTargets ? getAudioTargets() : { bassTarget: 0, midTarget: 0, trebleTarget: 0, currentAudioTarget: 0 };
-    const audioBands: AudioBands = {
-      bass: Number.isFinite(rawAudio?.bassTarget) ? rawAudio.bassTarget : 0,
-      mid: Number.isFinite(rawAudio?.midTarget) ? rawAudio.midTarget : 0,
-      treble: Number.isFinite(rawAudio?.trebleTarget) ? rawAudio.trebleTarget : 0,
-      total: Number.isFinite(rawAudio?.currentAudioTarget) ? rawAudio.currentAudioTarget : 0,
-    };
-
-    // Exponential Smoothing for Audio Bands (attack ~60ms, decay ~250ms per ТЗ-ДЕЛЬТА 4)
-    const audioAttackSpeed = 16.6;
-    const audioDecaySpeed = 4.0;
-    smoothBass = exponentialSmooth(smoothBass || 0, audioBands.bass, audioBands.bass > (smoothBass || 0) ? audioAttackSpeed : audioDecaySpeed, delta) || 0;
-    smoothMid = exponentialSmooth(smoothMid || 0, audioBands.mid, audioBands.mid > (smoothMid || 0) ? audioAttackSpeed : audioDecaySpeed, delta) || 0;
-    smoothTreble = exponentialSmooth(smoothTreble || 0, audioBands.treble, audioBands.treble > (smoothTreble || 0) ? audioAttackSpeed : audioDecaySpeed, delta) || 0;
-    smoothTotal = exponentialSmooth(smoothTotal || 0, audioBands.total, audioBands.total > (smoothTotal || 0) ? audioAttackSpeed : audioDecaySpeed, delta) || 0;
+    const envelope = energyIllumination.stepAudioEnvelope(
+      delta,
+      rawAudio,
+      settingsStore.isAudioReactive !== false
+    );
+    smoothBass = envelope.smoothBass;
+    smoothMid = envelope.smoothMid;
+    smoothTreble = envelope.smoothTreble;
+    smoothTotal = envelope.smoothTotal;
 
     const smoothedBands: AudioBands = {
       bass: smoothBass,
@@ -611,7 +626,7 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       postfx.bloomPass.radius = 0.18 + ((clampedR - 0.2) / 0.6) * 0.14;
     }
     if (gfx && typeof gfx.bloomThreshold === "number") {
-      postfx.bloomPass.threshold = Math.max(0.58, Math.min(0.85, gfx.bloomThreshold));
+      postfx.bloomPass.threshold = Math.max(0.52, Math.min(0.85, gfx.bloomThreshold));
     }
     const bloomOffEmissiveBoost = isBloomDisabled ? 1.25 : 1.0;
 
@@ -674,6 +689,9 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       if (coreSpillLight) {
         coreSpillLight.intensity = 0.0;
         coreSpillLight.visible = false;
+      }
+      if (volumetricRaysMesh) {
+        volumetricRaysMesh.visible = false;
       }
 
       for (let bIdx = 0; bIdx < 3; bIdx++) {
@@ -1033,39 +1051,6 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
           }
         }
       });
-
-      // Synchronize vertex & clamp perimeter lights per tier:
-      // eco: none | standard: 3 vertex lights | full: 3 vertex + 3 clamp lights
-      const tier = gfx?.dynamicPointLights ?? "standard";
-      const showVertexLights = diagFlags.overrideActive
-        ? diagFlags.enablePerimeterPointLights
-        : tier === "standard" || tier === "full" || diagFlags.enablePerimeterPointLights;
-      const showClampLights = diagFlags.overrideActive
-        ? diagFlags.enablePerimeterPointLights
-        : tier === "full" || diagFlags.enablePerimeterPointLights;
-
-      for (let d = 0; d < 3; d++) {
-        const vLight = vertexLights[d];
-        if (vLight) {
-          if (vLight.visible !== showVertexLights) vLight.visible = showVertexLights;
-          if (showVertexLights) {
-            vLight.color.copy(activeColor);
-            vLight.intensity =
-              (0.32 + smoothTotal * 0.26 + currentVisuals.coreIntensity * 0.14) * stageOuter * currentSignature.glowIntensity;
-          }
-        }
-
-        // Clamp local lights (Stage 4 - Outer Clamps)
-        const cLight = outerClampLights[d];
-        if (cLight) {
-          if (cLight.visible !== showClampLights) cLight.visible = showClampLights;
-          if (showClampLights) {
-            cLight.color.copy(activeColor);
-            cLight.intensity =
-              (0.32 + smoothBass * 0.26 + currentVisuals.coreIntensity * 0.14) * stageOuter * currentSignature.glowIntensity;
-          }
-        }
-      }
     }
 
     // 6. Stage 2 3-Tier Containment System Animation
@@ -1241,347 +1226,6 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       });
     }
 
-    if (coreMotesObj) {
-      coreMotesObj.visible = pDensity > 0;
-      if (coreMotesObj.material instanceof THREE.PointsMaterial) {
-        coreMotesObj.material.color.copy(activeColor);
-      }
-      if (pDensity > 0) {
-        const posAttr = coreMotesObj.geometry.attributes.position;
-        const vels = coreMotesObj.userData.velocities;
-        const bassBoost = (state === "speaking") ? smoothBass * 4.0 : smoothTotal * 3.0;
-        const bassBoost2 = (state === 'speaking') ? smoothBass * 6.0 : bassBoost;
-        const moteSpeed = (1.0 + bassBoost2) * currentVisuals.particleIntensity * currentSignature.particleEmission * currentSignature.zoneFocus.particles;
-        const activeMotes = Math.max(0, Math.round(posAttr.count * pFraction));
-        coreMotesObj.geometry.setDrawRange(0, activeMotes);
-        for (let i = 0; i < activeMotes; i++) {
-          let x = posAttr.getX(i);
-          let y = posAttr.getY(i);
-          let z = posAttr.getZ(i);
-          x += vels[i].x * delta * moteSpeed;
-          y += vels[i].y * delta * moteSpeed;
-          z += vels[i].z * delta * moteSpeed;
-          if (z > 1.8) {
-            z = 0.2;
-            const phi = vels[i].seedPhi || 0;
-            const rad = vels[i].seedRad || 0.3;
-            x = Math.cos(phi) * rad;
-            y = Math.sin(phi) * rad;
-          }
-          posAttr.setXYZ(i, x, y, z);
-        }
-        posAttr.needsUpdate = true;
-      }
-    }
-
-    // Shared state & audio kinematics flags for 3-tier full-viewport particle field
-    const isListeningState = state === "listening" || voiceState === "LISTENING" || voiceState === "TRIGGERED";
-    const isProcessingState = state === "processing";
-    const isSpeakingState = state === "speaking";
-    const isAlertState = state === "alert" || state === "error";
-
-    // 12. Tier 1 (Foreground Soft Bokeh) & Tier 2 (Bright HDR Smoldering Embers) across Full 16:9 Screen
-    if (particles.sparksSystem) {
-      particles.sparksSystem.visible = pDensity > 0;
-      const bokehRef = particles.sparksSystem.userData.bokehSystem as THREE.Points | undefined;
-      if (pDensity <= 0) {
-        particles.sparksSystem.geometry.setDrawRange(0, 0);
-        if (bokehRef) {
-          bokehRef.visible = false;
-          bokehRef.geometry.setDrawRange(0, 0);
-        }
-      }
-      if (pDensity > 0) {
-        const posAttr = particles.sparksSystem.geometry.attributes.position as THREE.BufferAttribute;
-        const colAttr = particles.sparksSystem.geometry.attributes.color as THREE.BufferAttribute | undefined;
-        const positions = posAttr.array as Float32Array;
-        const colors = colAttr ? (colAttr.array as Float32Array) : null;
-        const vels = particles.sparksSystem.userData.velocities as Float32Array | undefined;
-        const phases = particles.sparksSystem.userData.phases as Float32Array | undefined;
-        const freqs = particles.sparksSystem.userData.freqs as Float32Array | undefined;
-        const count = posAttr.count;
-        const targetSparkPool = diagFlags.useLegacyParticleBudget ? Math.min(count, 24) : count;
-        const activeCount = Math.max(0, Math.round(targetSparkPool * pFraction));
-        particles.sparksSystem.geometry.setDrawRange(0, activeCount);
-
-        const speedMult = (0.95 + smoothTotal * 0.95 + (isProcessingState ? 0.55 : 0.0)) * pBoost;
-        // Saturated theme-true tint across all 5 reactor themes (red, blue, purple, green, gold)
-        const sparkBaseR = activeColor.r * 0.96 + 0.04;
-        const sparkBaseG = activeColor.g * 0.96 + 0.04;
-        const sparkBaseB = activeColor.b * 0.96 + 0.04;
-
-        for (let i = 0; i < activeCount; i++) {
-          const ix = i * 3;
-          const iy = i * 3 + 1;
-          const iz = i * 3 + 2;
-          const phase = phases ? phases[i] : i * 1.1;
-          const freq = freqs ? freqs[i] : 0.75;
-          const vx = vels ? vels[ix] : 0.0;
-          const vy = vels ? vels[iy] : 0.22;
-          const vz = vels ? vels[iz] : 0.0;
-
-          let px = positions[ix];
-          let py = positions[iy];
-          let pz = positions[iz];
-          const rSq = px * px + py * py;
-          const rDist = Math.sqrt(rSq) || 1.0;
-          const invR = 1.0 / rDist;
-
-          // Base thermal updraft & sinusoidal convection
-          let dx = (vx + Math.sin(elapsedTime * 0.68 + phase) * 0.16) * speedMult;
-          let dy = (vy + Math.cos(elapsedTime * 0.52 + phase) * 0.11) * speedMult;
-          const dz = (vz + Math.sin(elapsedTime * 0.45 + phase * 0.7) * 0.05) * speedMult;
-
-          // State & Voice Reactivity
-          if (isListeningState) {
-            // LISTENING: gentle centripetal pull toward outer reactor ring (r ~ 3.4) proportional to mic level
-            const pullStrength = (0.35 + smoothTotal * 1.45) * (rDist > 3.2 ? 1.0 : -0.35);
-            dx -= px * invR * pullStrength;
-            dy -= py * invR * pullStrength;
-          } else if (isProcessingState) {
-            // PROCESSING: coherent vortex orbital swirl around reactor axis
-            const swirlSpeed = 0.65 + smoothTotal * 0.6;
-            dx += -py * invR * swirlSpeed;
-            dy += px * invR * swirlSpeed;
-          } else if (isSpeakingState) {
-            // SPEAKING: outward acoustic bass wave push + rhythmic oscillation
-            const acousticPush = (smoothBass * 1.65 + smoothMid * 0.75) * Math.max(0.25, Math.min(1.2, 6.5 * invR));
-            dx += px * invR * acousticPush;
-            dy += py * invR * acousticPush;
-          } else if (isAlertState) {
-            dx += Math.sin(elapsedTime * 14.0 + i) * 0.85;
-            dy += Math.cos(elapsedTime * 14.0 + i * 1.3) * 0.85;
-          }
-
-          px += dx * delta;
-          py += dy * delta;
-          pz += dz * delta;
-
-          // Uniform wrap across the full 16:9 camera frustum ([-14.6..+14.6] x [-8.4..+8.4])
-          if (py > 8.45) {
-            py = -8.35;
-            px = (Math.random() - 0.5) * 28.8;
-          } else if (py < -8.45) {
-            py = 8.35;
-          }
-          if (px > 14.6) px = -14.5;
-          else if (px < -14.6) px = 14.5;
-
-          // Keep central A R C letters (r < 1.38) clean
-          if (px * px + py * py < 1.92) {
-            const ang = Math.atan2(py, px);
-            px = Math.cos(ang) * 1.62;
-            py = Math.sin(ang) * 1.62;
-          }
-
-          positions[ix] = px;
-          positions[iy] = py;
-          positions[iz] = pz;
-
-          if (colors) {
-            // Soft border wrap fade ONLY at the extreme outer 6% of viewport edges so widget zones stay rich
-            const edgeX = Math.max(0.0, Math.min(1.0, (14.65 - Math.abs(px)) / 1.15));
-            const edgeY = Math.max(0.0, Math.min(1.0, (8.48 - Math.abs(py)) / 0.85));
-            const centerClearance = Math.max(0.0, Math.min(1.0, (rDist - 1.32) / 0.55));
-            const envelope = edgeX * edgeY * centerClearance;
-
-            // Individual smoldering HDR wave cresting above UnrealBloom threshold (>0.52)
-            const wave = 0.5 + 0.5 * Math.sin(elapsedTime * freq + phase);
-            const hdrCrest = wave > 0.55 ? 0.95 + (wave - 0.55) * 1.65 : 0.48 + wave * 0.85;
-            const audioSpark = 1.0 + smoothTreble * 0.65 + smoothBass * 0.45 + smoothTotal * 0.35;
-            const lum = hdrCrest * envelope * audioSpark * pBoost;
-
-            colors[ix] = sparkBaseR * lum;
-            colors[iy] = sparkBaseG * lum;
-            colors[iz] = sparkBaseB * lum;
-          }
-        }
-        posAttr.needsUpdate = true;
-        if (colAttr) colAttr.needsUpdate = true;
-        if (particles.sparksSystem.material instanceof THREE.PointsMaterial) {
-          particles.sparksSystem.material.size = 0.44 + smoothBass * 0.10 + (isSpeakingState ? 0.05 : 0.0);
-          particles.sparksSystem.material.opacity = Math.min(1.0, (0.88 + smoothTotal * 0.10) * stageRings);
-        }
-
-        // Update Tier 1: Foreground Soft Bokeh System (24 delicate micro-bokeh orbs, disabled in legacy budget stages 1-3)
-        const bokehSystem = particles.sparksSystem.userData.bokehSystem as THREE.Points | undefined;
-        if (bokehSystem) {
-          const isBokehEnabled = pDensity > 0 && !diagFlags.useLegacyParticleBudget;
-          bokehSystem.visible = isBokehEnabled;
-          const bPosAttr = bokehSystem.geometry.attributes.position as THREE.BufferAttribute;
-          const bColAttr = bokehSystem.geometry.attributes.color as THREE.BufferAttribute | undefined;
-          const bPositions = bPosAttr.array as Float32Array;
-          const bColors = bColAttr ? (bColAttr.array as Float32Array) : null;
-          const bVels = bokehSystem.userData.velocities as Float32Array | undefined;
-          const bPhases = bokehSystem.userData.phases as Float32Array | undefined;
-          const bFreqs = bokehSystem.userData.freqs as Float32Array | undefined;
-          const bActive = isBokehEnabled ? Math.max(0, Math.round(bPosAttr.count * pFraction)) : 0;
-          bokehSystem.geometry.setDrawRange(0, bActive);
-
-          const bokehR = activeColor.r * 0.98 + 0.02;
-          const bokehG = activeColor.g * 0.98 + 0.02;
-          const bokehB = activeColor.b * 0.98 + 0.02;
-
-          for (let i = 0; i < bActive; i++) {
-            const ix = i * 3;
-            const iy = i * 3 + 1;
-            const iz = i * 3 + 2;
-            const phase = bPhases ? bPhases[i] : i * 1.4;
-            const freq = bFreqs ? bFreqs[i] : 0.45;
-            const vx = bVels ? bVels[ix] : 0.0;
-            const vy = bVels ? bVels[iy] : 0.12;
-
-            let bx = bPositions[ix] + (vx + Math.sin(elapsedTime * 0.42 + phase) * 0.12) * delta * speedMult;
-            let by = bPositions[iy] + (vy + Math.cos(elapsedTime * 0.36 + phase) * 0.08) * delta * speedMult;
-            const bz = bPositions[iz];
-
-            const brDist = Math.sqrt(bx * bx + by * by) || 1.0;
-            if (isListeningState) {
-              bx -= (bx / brDist) * (0.22 + smoothTotal * 0.85) * delta;
-              by -= (by / brDist) * (0.22 + smoothTotal * 0.85) * delta;
-            } else if (isSpeakingState) {
-              bx += (bx / brDist) * smoothBass * 0.95 * delta;
-              by += (by / brDist) * smoothBass * 0.95 * delta;
-            } else if (isProcessingState) {
-              bx += (-by / brDist) * 0.42 * delta;
-              by += (bx / brDist) * 0.42 * delta;
-            }
-
-            if (by > 8.4) {
-              by = -8.3;
-              bx = (Math.random() - 0.5) * 28.4;
-            } else if (by < -8.4) {
-              by = 8.3;
-            }
-            if (bx > 14.5) bx = -14.4;
-            else if (bx < -14.5) bx = 14.4;
-
-            if (bx * bx + by * by < 2.25) {
-              const ang = Math.atan2(by, bx);
-              bx = Math.cos(ang) * 1.75;
-              by = Math.sin(ang) * 1.75;
-            }
-
-            bPositions[ix] = bx;
-            bPositions[iy] = by;
-            bPositions[iz] = bz;
-
-            if (bColors) {
-              const edgeX = Math.max(0.0, Math.min(1.0, (14.55 - Math.abs(bx)) / 1.25));
-              const edgeY = Math.max(0.0, Math.min(1.0, (8.42 - Math.abs(by)) / 0.95));
-              const centerClear = Math.max(0.0, Math.min(1.0, (brDist - 1.45) / 0.65));
-              const breath = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(elapsedTime * freq + phase));
-              const lum = breath * edgeX * edgeY * centerClear * (0.85 + smoothBass * 0.40 + smoothTotal * 0.20) * pBoost;
-
-              bColors[ix] = bokehR * lum;
-              bColors[iy] = bokehG * lum;
-              bColors[iz] = bokehB * lum;
-            }
-          }
-          bPosAttr.needsUpdate = true;
-          if (bColAttr) bColAttr.needsUpdate = true;
-          if (bokehSystem.material instanceof THREE.PointsMaterial) {
-            bokehSystem.material.size = 0.78 + smoothBass * 0.18;
-            bokehSystem.material.opacity = Math.min(0.58, (0.42 + smoothBass * 0.12) * stageRings);
-          }
-        }
-      }
-    }
-
-    // 12.2 Tier 3: Cosmic Micro-Dust across the Full 16:9 Screen (dustParticles, 120 motes)
-    if (particles.dustParticles) {
-      particles.dustParticles.visible = pDensity > 0;
-      if (pDensity <= 0) {
-        particles.dustParticles.geometry.setDrawRange(0, 0);
-      }
-      if (pDensity > 0) {
-        const posAttr = particles.dustParticles.geometry.attributes.position as THREE.BufferAttribute;
-        const colAttr = particles.dustParticles.geometry.attributes.color as THREE.BufferAttribute | undefined;
-        const positions = posAttr.array as Float32Array;
-        const colors = colAttr ? (colAttr.array as Float32Array) : null;
-        const phases = particles.dustParticles.userData.phases as Float32Array | undefined;
-        const freqs = particles.dustParticles.userData.freqs as Float32Array | undefined;
-        const totalDust = posAttr.count;
-        const targetDustPool = diagFlags.useLegacyParticleBudget ? Math.min(totalDust, 64) : totalDust;
-        const activeDust = Math.max(0, Math.round(targetDustPool * pFraction));
-        particles.dustParticles.geometry.setDrawRange(0, activeDust);
-        const driftVec = currentSignature.dustDriftVector;
-        const pullSpeed = delta * (2.6 + smoothTotal * 2.2);
-
-        const dustBaseR = activeColor.r * 0.94 + 0.06;
-        const dustBaseG = activeColor.g * 0.94 + 0.06;
-        const dustBaseB = activeColor.b * 0.94 + 0.06;
-
-        for (let i = 0; i < activeDust; i++) {
-          const ix = i * 3;
-          const iy = i * 3 + 1;
-          const iz = i * 3 + 2;
-          const phase = phases ? phases[i] : i * 0.7;
-          const freq = freqs ? freqs[i] : 0.5;
-
-          let px = positions[ix];
-          let py = positions[iy];
-          let pz = positions[iz];
-          const rDist = Math.sqrt(px * px + py * py) || 1.0;
-
-          if (driftVec.pullTowardsCenter || isListeningState) {
-            px -= px * pullSpeed * 0.10;
-            py -= py * pullSpeed * 0.10;
-            pz -= pz * pullSpeed * 0.06;
-          } else if (isProcessingState) {
-            px += (-py / rDist * 0.35 + Math.sin(elapsedTime * 0.5 + phase) * 0.12) * delta;
-            py += (px / rDist * 0.35 + Math.cos(elapsedTime * 0.4 + phase) * 0.10) * delta;
-          } else if (isSpeakingState) {
-            const waveOut = 0.18 + smoothBass * 0.75 + smoothMid * 0.35;
-            px += (px / rDist * waveOut + Math.sin(elapsedTime * 0.45 + phase) * 0.14) * delta;
-            py += (py / rDist * waveOut + 0.10 + Math.cos(elapsedTime * 0.38 + phase) * 0.10) * delta;
-          } else {
-            // Calm weightless convection & slow drift across the full screen
-            px += (Math.sin(elapsedTime * 0.40 + phase) * 0.15 - py * 0.012) * delta;
-            py += (0.10 + Math.cos(elapsedTime * 0.34 + phase) * 0.11 + px * 0.012) * delta;
-            pz += Math.sin(elapsedTime * 0.28 + phase * 1.3) * 0.05 * delta;
-          }
-
-          if (py > 8.5) {
-            py = -8.4;
-            px = (Math.random() - 0.5) * 29.0;
-          } else if (py < -8.5) {
-            py = 8.4;
-          }
-          if (px > 14.7) px = -14.6;
-          else if (px < -14.7) px = 14.6;
-
-          if (px * px + py * py < 1.92) {
-            const ang = Math.random() * Math.PI * 2;
-            px = Math.cos(ang) * (2.2 + Math.random() * 11.5);
-            py = Math.sin(ang) * (1.8 + Math.random() * 6.2);
-          }
-
-          positions[ix] = px;
-          positions[iy] = py;
-          positions[iz] = pz;
-
-          if (colors) {
-            const edgeX = Math.max(0.0, Math.min(1.0, (14.75 - Math.abs(px)) / 1.1));
-            const edgeY = Math.max(0.0, Math.min(1.0, (8.52 - Math.abs(py)) / 0.85));
-            const centerClear = Math.max(0.0, Math.min(1.0, (rDist - 1.32) / 0.55));
-            const shimmer = 0.48 + 0.52 * (0.5 + 0.5 * Math.sin(elapsedTime * freq + phase));
-            const lum = shimmer * edgeX * edgeY * centerClear * (0.95 + smoothTreble * 0.45 + smoothTotal * 0.25) * pBoost;
-
-            colors[ix] = dustBaseR * lum;
-            colors[iy] = dustBaseG * lum;
-            colors[iz] = dustBaseB * lum;
-          }
-        }
-        posAttr.needsUpdate = true;
-        if (colAttr) colAttr.needsUpdate = true;
-        if (particles.dustParticles.material instanceof THREE.PointsMaterial) {
-          particles.dustParticles.material.size = 0.26 + smoothTreble * 0.06;
-          particles.dustParticles.material.opacity = Math.min(0.88, (0.72 + smoothTotal * 0.14) * stageRings);
-        }
-      }
-    }
-
     if (particles.containmentLattice) {
       particles.containmentLattice.visible = false;
     }
@@ -1590,77 +1234,55 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       particles.dataNodes.visible = false;
     }
 
-    // 13. Bloom Strength & Studio Accent Lighting (Phased by Stage — Controlled Optical Glow)
+    // 12. 3-Layer Dynamic Particle Flow & Magnetic Capture (450 Particle Pool)
+    const particleStep = particleFlow.updateFrame(delta, {
+      elapsedTime,
+      state,
+      voiceState,
+      envelope,
+      particleDensity: pDensity,
+      coreCenterWorld: {
+        x: geometry.reactorGroup.position.x,
+        y: geometry.reactorGroup.position.y,
+      },
+      reducedMotion: prefersReducedMotion,
+      accentColor: activeColor,
+      particleIntensity: currentVisuals.particleIntensity,
+      signatureEmission: currentSignature.particleEmission,
+      signatureParticleFocus: currentSignature.zoneFocus.particles,
+      stageRings,
+      useLegacyBudget: diagFlags.useLegacyParticleBudget,
+    });
+
+    // 13. Reactor Energy Illumination, Reservoir, Volumetric Rays, Plasma & Bloom
     const ramPulseMult = computeRamGlowPulse(ramUsage, elapsedTime);
-    const clampedStrength = gfx ? Math.max(50, Math.min(150, gfx.bloomStrength)) : 92;
-    const userBloomMult = 0.56 + ((clampedStrength - 50) / 100) * 0.38;
-    let finalBloom =
-      ((0.15 + currentVisuals.bloomStrength * 0.15) * (0.95 + (ramPulseMult - 1.0) * 0.10) + smoothTotal * 0.10 + manualPulseValue * 0.10) *
-      masterGlow *
-      userBloomMult;
-    if (state === "speaking") {
-      finalBloom *= 1.0 + 0.15 * smoothMid + 0.08 * smoothBass;
-    }
-    if (currentSignature.coreJitter > 0.2 && !prefersReducedMotion) {
-      finalBloom *= (0.92 + Math.random() * 0.16);
-    }
-    finalBloom = Math.max(0.0, Math.min(0.34, finalBloom));
-    postfx.bloomPass.strength += (finalBloom - postfx.bloomPass.strength) * 0.2;
-
-    // Update dynamic lights per tier:
-    // eco: coreLight only (soft) | standard: core + chamber + rim + restrained trench channel lights | full: full dynamic point lights
-    const activeLightTier = gfx?.dynamicPointLights ?? "standard";
-    const isEcoLights = activeLightTier === "eco";
-    const isTrenchLightsEnabled = diagFlags.overrideActive
+    const perimeterOverride = diagFlags.overrideActive
       ? diagFlags.enablePerimeterPointLights
-      : !isEcoLights || diagFlags.enablePerimeterPointLights;
+      : diagFlags.enablePerimeterPointLights
+        ? true
+        : undefined;
 
-    lighting.coreLight.visible = true;
-    lighting.coreLight.color.copy(activeColor);
-    const targetCoreLight = isEcoLights
-      ? Math.min(0.42, (0.26 + smoothTotal * 0.16) * stageCenter)
-      : Math.min(0.76, (0.44 + smoothTotal * 0.30 + smoothBass * 0.14) * stageCenter);
-    lighting.coreLight.intensity += (targetCoreLight - lighting.coreLight.intensity) * 0.2;
-
-    if (coreSpillLight) {
-      const spillEnabled = isGlowActive && !isEcoLights && gfx?.glslPlasmaShader !== false;
-      if (!spillEnabled) {
-        coreSpillLight.visible = false;
-        coreSpillLight.intensity = 0.0;
-      } else {
-        coreSpillLight.visible = true;
-        coreSpillLight.color.copy(activeColor).lerp(warmSpillTint, 0.20);
-        const isCinematicSpill = activeLightTier === "full" || gfx?.pmremQuality === "high";
-        const targetSpill = isCinematicSpill
-          ? Math.min(1.90, (0.86 + currentVisuals.coreIntensity * 0.36 + smoothTotal * 0.34 + smoothBass * 0.22) * stageCenter)
-          : Math.min(1.25, (0.56 + currentVisuals.coreIntensity * 0.26 + smoothTotal * 0.22 + smoothBass * 0.14) * stageCenter);
-        coreSpillLight.intensity += (targetSpill - coreSpillLight.intensity) * 0.18;
-      }
-    }
-
-    if (lighting.innerChamberLight.visible !== !isEcoLights) lighting.innerChamberLight.visible = !isEcoLights;
-    if (lighting.rimLight.visible !== !isEcoLights) lighting.rimLight.visible = !isEcoLights;
-
-    if (!isEcoLights) {
-      lighting.rimLight.color.copy(activeColor);
-      lighting.innerChamberLight.color.copy(activeColor);
-
-      const targetChamberLight = Math.min(0.78, (0.46 + smoothMid * 0.30 + smoothBass * 0.14) * stageTrench);
-      const targetRimLight = Math.min(0.68, (0.40 + smoothBass * 0.28) * stageRings);
-
-      lighting.innerChamberLight.intensity += (targetChamberLight - lighting.innerChamberLight.intensity) * 0.2;
-      lighting.rimLight.intensity += (targetRimLight - lighting.rimLight.intensity) * 0.2;
-    }
-
-    const trenchTierScale = activeLightTier === "full" ? 1.0 : 0.72;
-    lighting.trenchLights.forEach((light) => {
-      if (light.visible !== isTrenchLightsEnabled) light.visible = isTrenchLightsEnabled;
-      if (isTrenchLightsEnabled) {
-        light.color.copy(activeColor);
-        const targetTrenchLight =
-          (0.36 + smoothTotal * 0.32 + smoothBass * 0.24) * trenchTierScale * stageTrench;
-        light.intensity += (targetTrenchLight - light.intensity) * 0.2;
-      }
+    energyIllumination.updateEnergy(delta, {
+      elapsedTime,
+      state,
+      envelope,
+      absorbedEnergy: particleStep.absorbedEnergy,
+      effectiveConfig: gfx,
+      isGlowActive,
+      masterGlow,
+      stageCenter,
+      stageTrench,
+      stageRings,
+      stageOuter,
+      coreIntensity: currentVisuals.coreIntensity,
+      bloomStrengthVisual: currentVisuals.bloomStrength,
+      glowIntensity: currentSignature.glowIntensity,
+      coreJitter: currentSignature.coreJitter,
+      zoneFocus: currentSignature.zoneFocus,
+      manualPulseValue,
+      ramPulseMult,
+      reducedMotion: prefersReducedMotion,
+      enablePerimeterLightOverride: perimeterOverride,
     });
 
     // 14. Telemetry 2 Hz periodic sample (audioEnvelope & effectiveGlow post-modulation)

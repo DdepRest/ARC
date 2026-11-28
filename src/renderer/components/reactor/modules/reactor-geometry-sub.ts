@@ -106,7 +106,7 @@ export function buildCornerClamps(
       pistonInst.setMatrixAt(pistonIdx++, dummyPiston.matrixWorld);
     }
 
-    const clampLight = new THREE.PointLight(materials.currentColor.getHex(), 0.22, 2.8, 2.1);
+    const clampLight = new THREE.PointLight(materials.currentColor.getHex(), 0.38, 3.8, 1.70);
     clampLight.position.set(0, 0, 0.54);
     clampLight.name = `arc-clamp-light-${i}`;
     clampGroup.add(clampLight);

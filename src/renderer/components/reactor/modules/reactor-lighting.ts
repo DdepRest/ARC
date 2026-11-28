@@ -1,6 +1,9 @@
 import * as THREE from 'three';
+import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import type { GraphicsConfig } from '../../../features/settings/logic/graphics-presets';
 import type { GpuCapabilities } from './reactor-gpu-capabilities';
+
+let rectAreaLtcInitialized = false;
 
 export interface ReactorLighting {
   hemiLight: THREE.HemisphereLight;
@@ -11,11 +14,13 @@ export interface ReactorLighting {
   coreLight: THREE.PointLight;
   innerChamberLight: THREE.PointLight;
   trenchLights: THREE.PointLight[];
+  trenchRectLights: THREE.RectAreaLight[];
   applyGraphicsConfig: (
     config: GraphicsConfig,
     renderer: THREE.WebGLRenderer,
     caps?: GpuCapabilities | null
   ) => void;
+  dispose: () => void;
 }
 
 /**
@@ -57,6 +62,14 @@ export function createReactorLighting(
   scene: THREE.Scene,
   initialColorHex: number
 ): ReactorLighting {
+  if (!rectAreaLtcInitialized) {
+    try {
+      RectAreaLightUniformsLib.init();
+      rectAreaLtcInitialized = true;
+    } catch {
+      // Headless or mocked test environment where LTC texture init is unavailable
+    }
+  }
   // Restrained neutral hemisphere lifts recessed ceramic cavities out of pure #000000 while keeping deep shadow contrast
   const hemiLight = new THREE.HemisphereLight(
     STUDIO_LIGHT_PRESETS.hemi.skyColor,
@@ -109,15 +122,22 @@ export function createReactorLighting(
   scene.add(rimLight);
 
   // D. Local Core & Chamber Dynamic Lights (primary plasma core glow + localized red illumination on chamber, channels & glass edges)
-  const coreLight = new THREE.PointLight(initialColorHex, 0.0, 4.4, 2.2);
-  coreLight.position.z = 0.24;
+  const coreLight = new THREE.PointLight(initialColorHex, 0.0, 6.4, 1.55);
+  coreLight.position.z = 0.26;
   coreLight.castShadow = false;
 
-  const innerChamberLight = new THREE.PointLight(initialColorHex, 0.0, 6.2, 1.9);
-  innerChamberLight.position.z = -0.18;
+  const innerChamberLight = new THREE.PointLight(initialColorHex, 0.0, 7.2, 1.60);
+  innerChamberLight.position.z = -0.14;
   innerChamberLight.castShadow = false;
 
   const trenchLights: THREE.PointLight[] = [];
+  const trenchRectLights: THREE.RectAreaLight[] = [];
+  for (let i = 0; i < 3; i++) {
+    const rectLight = new THREE.RectAreaLight(initialColorHex, 0.0, 2.36, 0.16);
+    rectLight.name = `arc-trench-rect-light-${i}`;
+    rectLight.visible = false;
+    trenchRectLights.push(rectLight);
+  }
 
   let currentShadowMapSize = 0;
 
@@ -188,6 +208,39 @@ export function createReactorLighting(
       : isShadowed
         ? STUDIO_LIGHT_PRESETS.topSpot.intensity.shadowed
         : STUDIO_LIGHT_PRESETS.topSpot.intensity.standard;
+
+    const showRectArea = config.dynamicPointLights === 'full' && !caps?.isSoftwareGl;
+    for (const rl of trenchRectLights) {
+      rl.visible = showRectArea;
+    }
+  };
+
+  /**
+   * Single-owner disposal: removes and disposes ONLY light resources created and owned by ReactorLighting.
+   * Does not dispose trenchLights, coreSpillLight, vertexLights, or outerClampLights (owned by geometry nodes).
+   */
+  const dispose = () => {
+    if (keyLight.shadow?.map) {
+      keyLight.shadow.map.dispose();
+      keyLight.shadow.map = null;
+    }
+    const ownedLights: THREE.Light[] = [
+      hemiLight,
+      keyLight,
+      fillLight,
+      topSpot,
+      rimLight,
+      coreLight,
+      innerChamberLight,
+      ...trenchRectLights,
+    ];
+    for (const light of ownedLights) {
+      light.parent?.remove(light);
+      light.dispose?.();
+    }
+    keyLight.target?.parent?.remove(keyLight.target);
+    topSpot.target?.parent?.remove(topSpot.target);
+    trenchLights.length = 0;
   };
 
   return {
@@ -199,6 +252,8 @@ export function createReactorLighting(
     coreLight,
     innerChamberLight,
     trenchLights,
+    trenchRectLights,
     applyGraphicsConfig,
+    dispose,
   };
 }

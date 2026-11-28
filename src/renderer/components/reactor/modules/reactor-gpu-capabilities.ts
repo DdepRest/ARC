@@ -134,6 +134,9 @@ export function sanitizeConfigForCapabilities(
     safe.aoMode = 'off';
     safe.dofEnabled = false;
     safe.volumetricRays = false;
+    safe.dynamicPointLights = 'eco';
+    safe.glslPlasmaShader = false;
+    if (safe.particleDensity > 25) safe.particleDensity = 25;
     if (safe.renderScale > 1.0) safe.renderScale = 1.0;
     if (safe.targetDpr !== 1.0) safe.targetDpr = 1.0;
   }

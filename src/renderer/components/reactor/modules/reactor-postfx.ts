@@ -156,9 +156,9 @@ export function createReactorPostFX(
       Math.max(1, Math.round(currentWidth * effectiveDpr * initBloomScale)),
       Math.max(1, Math.round(currentHeight * effectiveDpr * initBloomScale))
     ),
-    0.26 * (activeConfig.bloomStrength / 100),
+    0.30 * (activeConfig.bloomStrength / 100),
     mapBloomRadius(activeConfig.bloomRadius),
-    Math.max(0.58, activeConfig.bloomThreshold)
+    Math.max(0.52, activeConfig.bloomThreshold)
   );
   bloomPass.enabled = activeConfig.bloomEnabled;
   composer.addPass(bloomPass);
@@ -240,7 +240,7 @@ export function createReactorPostFX(
 
     bloomPass.enabled = activeConfig.bloomEnabled;
     bloomPass.radius = mapBloomRadius(activeConfig.bloomRadius);
-    bloomPass.threshold = Math.max(0.58, Math.min(0.85, activeConfig.bloomThreshold));
+    bloomPass.threshold = Math.max(0.52, Math.min(0.85, activeConfig.bloomThreshold));
 
     const wantGrading = activeConfig.colorGrading;
     const vig = Math.max(0, Math.min(0.35, activeConfig.vignetteStrength));

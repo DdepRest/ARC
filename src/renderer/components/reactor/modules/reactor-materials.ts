@@ -5,7 +5,11 @@ import {
   createArcCenterLogoTexture,
 } from '../reactorTextures';
 import { themeAccentHex, getThemeTextures } from './reactor-theme';
-import { createCorePlasmaController, createCorePlasmaMaterials } from './reactor-core-plasma';
+import {
+  createCorePlasmaController,
+  createCorePlasmaMaterials,
+  type CorePlasmaDynamicEnergyInput,
+} from './reactor-core-plasma';
 import type { GraphicsConfig } from '../../../features/settings/logic/graphics-presets';
 import type { GpuCapabilities } from './reactor-gpu-capabilities';
 import type { ReactorPbrTextureBundle } from './reactor-texture-registry';
@@ -50,6 +54,7 @@ export interface ReactorMaterials {
 
   applyPbrBundle: (bundle: ReactorPbrTextureBundle) => void;
   applyGraphicsConfig: (config: GraphicsConfig, caps?: GpuCapabilities | null) => void;
+  updateCorePlasmaEnergy: (input: CorePlasmaDynamicEnergyInput) => void;
   dispose: () => void;
 }
 
@@ -361,6 +366,8 @@ export function createReactorMaterials(
     singularityFacetedMat, singularityCoreEmissiveMat, singularityInnerWireMat, singularityPointMat,
     plasmaOuterEnvelopeMat, plasmaVortexMat, energyWaveMat, energyArcMat, coronaMat, criticalWhite,
     neonTubeMat, coreDiodeMat, arcCenterLogoMat, currentColor, targetColor,
-    applyPbrBundle, applyGraphicsConfig, dispose,
+    applyPbrBundle, applyGraphicsConfig,
+    updateCorePlasmaEnergy: (input: CorePlasmaDynamicEnergyInput) => corePlasma.updateDynamicEnergy(input),
+    dispose,
   };
 }

@@ -332,6 +332,7 @@ export function useReactor3D(
     postfx?.dispose();
     postfx = null;
 
+    lighting?.dispose();
     lighting = null;
     geometry = null;
     stateDriver = null;
