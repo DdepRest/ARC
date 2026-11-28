@@ -34,10 +34,10 @@ export interface CorePlasmaShaderUniforms {
 }
 
 export const CORE_PLASMA_SHADER_CONFIG = {
-  cacheVersion: 'v4',
+  cacheVersion: 'v5',
   detailLevel: { balanced: 0.60, cinematic: 1.0 },
   bodyGain: { balanced: 1.92, cinematic: 2.22 },
-  hotCoreGain: { balanced: 1.45, cinematic: 1.68 },
+  hotCoreGain: { balanced: 0.94, cinematic: 1.06 },
   envelopeGain: { balanced: 1.25, cinematic: 1.45 },
   vortexGain: { balanced: 1.08, cinematic: 1.28 },
   // Outer-envelope geometry UVs span r_uv = [0.342..0.449] -> texture rad = 2*r_uv = [0.684..0.898].
@@ -90,7 +90,7 @@ export function evaluateCoreThermalHeat(
   const turbTerm = (rawTurb - 0.46) * 0.22 * detailLevel;
   return Math.max(
     0.0,
-    Math.min(1.0, 0.12 + arcRadial * 0.62 + clampedMap * 0.24 + turbTerm)
+    Math.min(1.0, 0.08 + arcRadial * 0.66 + clampedMap * 0.24 + turbTerm)
   );
 }
 
@@ -104,10 +104,10 @@ export function evaluateThermalRampRgb(
   hue: [number, number, number]
 ): [number, number, number] {
   const h = Math.max(0, Math.min(1, heat));
-  const cDeep: [number, number, number] = [hue[0] * 0.78, hue[1] * 0.78, hue[2] * 0.78];
-  const cMid = mix3(hue, [1.0, 0.34, 0.06], 0.54);
-  const cHot = mix3(hue, [1.0, 0.72, 0.24], 0.74);
-  const cCore = mix3(hue, [1.0, 0.94, 0.82], 0.86);
+  const cDeep: [number, number, number] = [hue[0] * 0.44, hue[1] * 0.44, hue[2] * 0.44];
+  const cMid = mix3(hue, [1.0, 0.30, 0.04], 0.58);
+  const cHot = mix3(hue, [1.0, 0.62, 0.12], 0.74);
+  const cCore = mix3(hue, [1.0, 0.88, 0.68], 0.76);
 
   let rgb = mix3(cDeep, cMid, smoothstep(0.06, 0.42, h));
   rgb = mix3(rgb, cHot, smoothstep(0.42, 0.76, h));
@@ -226,20 +226,21 @@ export function installProceduralCoreShaders(
           float arcRadial = 1.0 - rhoTri;
           float arcMapHeat = clamp(dot(arcThermal, vec3(0.36, 0.44, 0.20)), 0.0, 1.0);
           float arcHeat = clamp(
-            0.12 + arcRadial * 0.62 + arcMapHeat * 0.24 + (arcRawTurb - 0.46) * 0.22 * uDetailLevel,
+            0.08 + arcRadial * 0.66 + arcMapHeat * 0.24 + (arcRawTurb - 0.46) * 0.22 * uDetailLevel,
             0.0,
             1.0
           );
-          vec3 cDeep = arcHue * 0.78;
-          vec3 cMid = mix(arcHue, vec3(1.0, 0.34, 0.06), 0.54);
-          vec3 cHot = mix(arcHue, vec3(1.0, 0.72, 0.24), 0.74);
-          vec3 cCore = mix(arcHue, vec3(1.0, 0.94, 0.82), 0.86);
+          vec3 cDeep = arcHue * 0.44;
+          vec3 cMid = mix(arcHue, vec3(1.0, 0.30, 0.04), 0.58);
+          vec3 cHot = mix(arcHue, vec3(1.0, 0.62, 0.12), 0.74);
+          vec3 cCore = mix(arcHue, vec3(1.0, 0.88, 0.68), 0.76);
           vec3 arcRamp = mix(cDeep, cMid, smoothstep(0.06, 0.42, arcHeat));
           arcRamp = mix(arcRamp, cHot, smoothstep(0.42, 0.76, arcHeat));
           arcRamp = mix(arcRamp, cCore, smoothstep(0.76, 0.96, arcHeat));
           diffuseColor.rgb = mix(diffuseColor.rgb * 0.28, arcRamp * 0.26, 0.80);
           float arcFacing = pow(saturate(dot(normalize(vNormal), normalize(vViewPosition))), 0.45);
-          float arcEnergy = mix(0.68, uEmissiveGain, smoothstep(0.08, 0.92, arcHeat)) * mix(0.86, 1.0, arcFacing);
+          float arcCenterShoulder = 1.0 - 0.14 * smoothstep(0.82, 0.98, arcHeat);
+          float arcEnergy = mix(0.46, uEmissiveGain, smoothstep(0.08, 0.84, arcHeat)) * arcCenterShoulder * mix(0.86, 1.0, arcFacing);
           totalEmissiveRadiance = arcRamp * arcDrive * arcEnergy;
         } else {
           totalEmissiveRadiance = vec3(0.0);
@@ -264,7 +265,7 @@ export function installProceduralCoreShaders(
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <opaque_fragment>',
         `float arcHotLuma = dot(outgoingLight, vec3(0.2126, 0.7152, 0.0722));
-        outgoingLight *= mix(1.0, uHotGain, smoothstep(0.20, 0.84, arcHotLuma));
+        outgoingLight *= mix(0.76, uHotGain, smoothstep(0.22, 0.88, arcHotLuma));
         #include <opaque_fragment>`
       );
     }

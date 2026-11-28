@@ -68,9 +68,9 @@ export function createCorePlasmaMaterials(
 
   // White-Hot Compact Plasma Singularity Heart (transparent: true so center raycast hits triangularCoreMesh)
   const singularityPointMat = new THREE.MeshBasicMaterial({
-    color: 0xfff3f0,
+    color: 0xf6e2da,
     transparent: true,
-    opacity: 0.94,
+    opacity: 0.86,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });

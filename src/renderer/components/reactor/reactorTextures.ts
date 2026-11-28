@@ -234,37 +234,38 @@ export function createCoreThermalTexture(size = 512): THREE.CanvasTexture {
         const vein = Math.pow(0.5 + 0.5 * Math.sin(ang * 6.0 + rad * 12.0 + f1 * 2.1), 2.0);
         const filament = (f1 * 0.5 + 0.5) * 0.45 + (f2 * 0.5 + 0.5) * 0.30 + vein * 0.25;
 
-        // Broad luminous body plateau keeping outer triangle perimeter active while square corners remain deep ruby
-        const baseHeat = Math.max(0, Math.min(1, 1.0 - Math.pow(effR * 0.98, 1.38)));
+        // Coupled 3-zone thermal profile: compact warm-ivory center, bright saturated red/orange mid-zone, dark crimson outer boundary
+        const baseHeat = Math.max(0, Math.min(1, 1.0 - Math.pow(effR * 1.03, 1.44)));
+        const centerBoost = Math.max(0, 1.0 - Math.min(1, effR * 2.50)) * 0.12;
         const heat = Math.max(
           0,
-          Math.min(1, baseHeat * (0.82 + filament * 0.28) + (1.0 - Math.min(1, effR * 2.15)) * 0.16)
+          Math.min(1, baseHeat * (0.82 + filament * 0.28) + centerBoost)
         );
 
-        // 4-stop thermal blackbody ramp: deep crimson -> rich orange-red -> warm amber -> white-hot center
+        // 4-stop thermal blackbody ramp: dark crimson boundary -> saturated red-orange -> fiery amber -> warm ivory center
         let r: number;
         let g: number;
         let b: number;
         if (heat < 0.26) {
           const t = heat / 0.26;
-          r = 26 + t * 158;
-          g = 3 + t * 18;
-          b = 6 + t * 14;
+          r = 16 + t * 144;
+          g = 2 + t * 14;
+          b = 4 + t * 10;
         } else if (heat < 0.60) {
           const t = (heat - 0.26) / 0.34;
-          r = 184 + t * 68;
-          g = 21 + t * 79;
-          b = 20 + t * 14;
+          r = 160 + t * 92;
+          g = 16 + t * 88;
+          b = 14 + t * 14;
         } else if (heat < 0.84) {
           const t = (heat - 0.60) / 0.24;
           r = 252 + t * 3;
-          g = 100 + t * 106;
-          b = 34 + t * 84;
+          g = 104 + t * 94;
+          b = 28 + t * 66;
         } else {
           const t = (heat - 0.84) / 0.16;
           r = 255;
-          g = 206 + t * 44;
-          b = 118 + t * 112;
+          g = 198 + t * 36;
+          b = 94 + t * 90;
         }
 
         const idx = (y * size + x) * 4;
@@ -319,14 +320,14 @@ export function createHotCoreTexture(size = 256): THREE.CanvasTexture {
         const triShape = Math.cos(3 * (ang + Math.PI / 2)) * 0.065;
         const effR = Math.max(0, rad - triShape * Math.min(1, rad));
         const cell = 0.84 + 0.16 * Math.sin(nx * 14.0 + Math.cos(ny * 13.0)) * Math.cos(ny * 14.0 - Math.sin(nx * 12.0));
-        const edgeMask = Math.max(0, Math.min(1, 1.0 - Math.pow(effR / 0.96, 1.95)));
-        const core = Math.max(0, Math.min(1, Math.pow(edgeMask, 1.25) * cell));
+        const edgeMask = Math.max(0, Math.min(1, 1.0 - Math.pow(effR / 0.82, 1.50)));
+        const core = Math.max(0, Math.min(1, Math.pow(edgeMask, 1.55) * cell));
 
-        // White-ivory center -> warm amber -> rich orange feather -> transparent black
-        const r = 255 * Math.pow(core, 0.50);
-        const g = 250 * Math.pow(core, 0.98);
-        const b = 232 * Math.pow(core, 1.72);
-        const a = 255 * edgeMask;
+        // Compact warm-ivory center -> warm amber -> rich orange feather -> transparent black inside r = 0.145
+        const r = 246 * Math.pow(core, 0.58);
+        const g = 226 * Math.pow(core, 1.12);
+        const b = 188 * Math.pow(core, 1.90);
+        const a = 255 * Math.pow(edgeMask, 1.25);
 
         const idx = (y * size + x) * 4;
         data[idx] = Math.max(0, Math.min(255, Math.round(r)));
@@ -685,8 +686,8 @@ export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
     drawSegmentWithGap(letters[1].x, letters[1].y, letters[2].x, letters[2].y, gapR);
     drawSegmentWithGap(letters[2].x, letters[2].y, letters[0].x, letters[0].y, gapR);
 
-    // 2. Custom Geometric A, R, C Vector Glyphs — restrained dark-titanium / muted silver finish
-    //    calibrated strictly below the effective 0.58 Bloom threshold even with 0xe2e7f0 runtime tint
+    // 2. Custom Geometric A, R, C Vector Glyphs — crisp dark obsidian boundary, open internal counters,
+    //    and cool machined titanium-silver face strictly below the 0.58 Bloom threshold
     const strokeGlyphPath = (
       char: string,
       gx: number,
@@ -696,55 +697,66 @@ export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
       sw: number,
       isContourPass: boolean
     ) => {
+      const termPad = isContourPass ? 4.5 * scale : 0;
       ctx.lineWidth = isContourPass ? sw + 14 * scale : sw;
       if (char === 'A') {
+        const legLen = Math.hypot(w, 2 * h) || 1;
+        const padX = (w / legLen) * termPad;
+        const padY = ((2 * h) / legLen) * termPad;
         ctx.beginPath();
-        ctx.moveTo(gx - w, gy + h);
+        ctx.moveTo(gx - w - padX, gy + h + padY);
         ctx.lineTo(gx, gy - h);
-        ctx.lineTo(gx + w, gy + h);
+        ctx.lineTo(gx + w + padX, gy + h + padY);
         ctx.stroke();
 
+        // Lowered crossbar with leaner contour offset preserves the open triangular counter window of A
         ctx.beginPath();
-        ctx.lineWidth = (isContourPass ? sw + 12 * scale : sw) * 0.85;
-        ctx.moveTo(gx - w * 0.56, gy + h * 0.25);
-        ctx.lineTo(gx + w * 0.56, gy + h * 0.25);
+        ctx.lineWidth = (isContourPass ? sw + 8 * scale : sw) * 0.78;
+        ctx.moveTo(gx - w * 0.58, gy + h * 0.28);
+        ctx.lineTo(gx + w * 0.58, gy + h * 0.28);
         ctx.stroke();
       } else if (char === 'R') {
         // Distinct geometric 'R': crisp vertical stem, open upper D-bowl counter, and well-separated diagonal leg
         const leftX = gx - w * 0.88;
-        const bowlApexX = gx + w * 0.20;
-        const midY = gy + 3 * scale;
-        const bowlRadius = (h + 3 * scale) * 0.5;
+        const bowlApexX = gx + w * 0.26;
+        const midY = gy + 2 * scale;
+        const bowlRadius = (h + 2 * scale) * 0.5;
         const bowlCenterY = gy - h + bowlRadius;
 
+        ctx.lineWidth = isContourPass ? sw + 10 * scale : sw;
         ctx.beginPath();
-        ctx.moveTo(leftX, gy + h);
+        ctx.moveTo(leftX, gy + h + termPad);
         ctx.lineTo(leftX, gy - h);
         ctx.lineTo(bowlApexX, gy - h);
         ctx.arc(bowlApexX, bowlCenterY, bowlRadius, -Math.PI / 2, Math.PI / 2, false);
         ctx.lineTo(leftX, midY);
         ctx.stroke();
 
+        const legDx = w * 0.76;
+        const legDy = h - (2 * scale + 3 * scale);
+        const legLen = Math.hypot(legDx, legDy) || 1;
+        ctx.lineWidth = isContourPass ? sw + 14 * scale : sw;
         ctx.beginPath();
-        ctx.moveTo(gx + w * 0.14, midY + 2 * scale);
-        ctx.lineTo(gx + w * 0.96, gy + h);
+        ctx.moveTo(gx + w * 0.20, midY + 3 * scale);
+        ctx.lineTo(gx + w * 0.96 + (legDx / legLen) * termPad, gy + h + (legDy / legLen) * termPad);
         ctx.stroke();
       } else if (char === 'C') {
+        const arcPad = isContourPass ? 0.024 : 0;
         ctx.beginPath();
-        ctx.arc(gx + 5 * scale, gy, h * 0.94, 0.24 * Math.PI, 1.76 * Math.PI, false);
+        ctx.arc(gx + 5 * scale, gy, h * 0.94, (0.26 - arcPad) * Math.PI, (1.74 + arcPad) * Math.PI, false);
         ctx.stroke();
       }
     };
 
     const drawPrecisionGlyph = (char: string, gx: number, gy: number) => {
-      // Compact borderless radial shadow cushion preserving sharp legibility over enlarged plasma body
-      const haloGrad = ctx.createRadialGradient(gx, gy, 12 * scale, gx, gy, 58 * scale);
-      haloGrad.addColorStop(0, 'rgba(5, 7, 10, 0.58)');
+      // Restrained local radial shadow cushion covering glyph tips without forming a heavy blotch
+      const haloGrad = ctx.createRadialGradient(gx, gy, 12 * scale, gx, gy, 66 * scale);
+      haloGrad.addColorStop(0, 'rgba(5, 7, 10, 0.62)');
       haloGrad.addColorStop(0.58, 'rgba(5, 7, 10, 0.30)');
       haloGrad.addColorStop(1.0, 'rgba(5, 7, 10, 0.0)');
       ctx.fillStyle = haloGrad;
       ctx.beginPath();
-      ctx.arc(gx, gy, 58 * scale, 0, Math.PI * 2);
+      ctx.arc(gx, gy, 66 * scale, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.save();
@@ -755,21 +767,21 @@ export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
       const h = 68 * scale;
       const w = 53 * scale;
 
-      // Pass 1: Tight obsidian machined bezel contour directly behind glyph strokes
-      ctx.strokeStyle = 'rgba(5, 7, 10, 0.90)';
+      // Pass 1: Tight obsidian machined bezel contour around all glyph strokes and open terminals
+      ctx.strokeStyle = 'rgba(4, 6, 10, 0.96)';
       strokeGlyphPath(char, gx, gy, h, w, sw, true);
 
-      // Pass 2: Restrained machined dark-titanium / muted silver face (~0.26..0.31 linear post-tint < 0.58 bloom threshold)
+      // Pass 2: Cool machined titanium-silver face (high opacity blocks red bleed; post-tint L <= 0.52 < 0.58 Bloom threshold)
       const metalGrad = ctx.createLinearGradient(gx, gy - h, gx, gy + h);
-      metalGrad.addColorStop(0, 'rgba(164, 170, 180, 0.92)');
-      metalGrad.addColorStop(0.54, 'rgba(136, 142, 152, 0.88)');
-      metalGrad.addColorStop(1, 'rgba(146, 126, 126, 0.90)');
+      metalGrad.addColorStop(0, 'rgba(210, 218, 228, 0.98)');
+      metalGrad.addColorStop(0.52, 'rgba(182, 190, 202, 0.97)');
+      metalGrad.addColorStop(1, 'rgba(164, 172, 184, 0.97)');
       ctx.strokeStyle = metalGrad;
       strokeGlyphPath(char, gx, gy, h, w, sw, false);
 
-      // Pass 3: Subtle warm core-reflected micro-edge integrating emblem with optical glass
-      ctx.strokeStyle = 'rgba(204, 126, 106, 0.18)';
-      strokeGlyphPath(char, gx, gy, h, w, 3.0 * scale, false);
+      // Pass 3: Cool silver machined micro-ridge highlight (replaces reddish stroke for sharp contrast over plasma)
+      ctx.strokeStyle = 'rgba(228, 234, 244, 0.34)';
+      strokeGlyphPath(char, gx, gy, h, w, 2.6 * scale, false);
       ctx.restore();
     };
 

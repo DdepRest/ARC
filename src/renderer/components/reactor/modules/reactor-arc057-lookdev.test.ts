@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as THREE from 'three';
 import {
   clearStaticTextureCache,
+  createArcCenterLogoTexture,
   createCoreThermalTexture,
   createHotCoreTexture,
   createOuterEnvelopeTexture,
@@ -47,8 +48,18 @@ function ensureCanvas2dMock() {
     height: number;
     __imageData?: Uint8ClampedArray;
     __gradientStops?: Array<{ offset: number; color: string }>;
+    __radialGradients?: Array<{ cx: number; cy: number; r0: number; r1: number; stops: Array<{ offset: number; color: string }> }>;
+    __linearGradients?: Array<{ x0: number; y0: number; x1: number; y1: number; stops: Array<{ offset: number; color: string }> }>;
+    __strokes?: Array<{ lineWidth: number; strokeStyle: any }>;
+    __arcs?: Array<{ x: number; y: number; r: number; startAngle: number; endAngle: number }>;
   }) => {
     let activeFillStyle: any = null;
+    let activeStrokeStyle: any = null;
+    let activeLineWidth = 1;
+    canvasObj.__radialGradients = [];
+    canvasObj.__linearGradients = [];
+    canvasObj.__strokes = [];
+    canvasObj.__arcs = [];
     const parseCssRgba = (color: string): [number, number, number, number] => {
       const m = color.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
       if (m) {
@@ -74,12 +85,13 @@ function ensureCanvas2dMock() {
       putImageData: (img: { data: Uint8ClampedArray }) => {
         canvasObj.__imageData = img.data;
       },
-      createRadialGradient: (_x0: number, _y0: number, _r0: number, x1: number, y1: number, r1: number) => {
+      createRadialGradient: (_x0: number, _y0: number, r0: number, x1: number, y1: number, r1: number) => {
         const stops: Array<{ offset: number; color: string }> = [];
-        return {
+        const g = {
           __isRadialGrad: true,
           cx: x1,
           cy: y1,
+          r0,
           radius: Math.max(1, r1),
           stops,
           addColorStop: (offset: number, color: string) => {
@@ -87,6 +99,8 @@ function ensureCanvas2dMock() {
             canvasObj.__gradientStops = stops;
           },
         };
+        canvasObj.__radialGradients!.push({ cx: x1, cy: y1, r0, r1, stops });
+        return g;
       },
       fillRect: (_x: number, _y: number, w: number, h: number) => {
         if (activeFillStyle && activeFillStyle.__isRadialGrad && activeFillStyle.stops.length > 0) {
@@ -120,15 +134,36 @@ function ensureCanvas2dMock() {
           canvasObj.__imageData = data;
         }
       },
-      createLinearGradient: () => ({ addColorStop: () => {} }),
+      createLinearGradient: (x0: number, y0: number, x1: number, y1: number) => {
+        const stops: Array<{ offset: number; color: string }> = [];
+        const lg = {
+          __isLinearGrad: true,
+          x0,
+          y0,
+          x1,
+          y1,
+          stops,
+          addColorStop: (offset: number, color: string) => {
+            stops.push({ offset, color });
+          },
+        };
+        canvasObj.__linearGradients!.push({ x0, y0, x1, y1, stops });
+        return lg;
+      },
+      arc: (x: number, y: number, r: number, startAngle: number, endAngle: number) => {
+        canvasObj.__arcs!.push({ x, y, r, startAngle, endAngle });
+      },
+      stroke: () => {
+        canvasObj.__strokes!.push({ lineWidth: activeLineWidth, strokeStyle: activeStrokeStyle });
+      },
       measureText: () => ({ width: 40 }),
       canvas: canvasObj,
     };
     return new Proxy(base, {
       set(target, prop, value) {
-        if (prop === 'fillStyle') {
-          activeFillStyle = value;
-        }
+        if (prop === 'fillStyle') activeFillStyle = value;
+        if (prop === 'strokeStyle') activeStrokeStyle = value;
+        if (prop === 'lineWidth') activeLineWidth = Number(value);
         target[prop as string] = value;
         return true;
       },
@@ -248,8 +283,10 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     const innerAmber = evaluateThermalRampRgb(0.75, crimsonHue);
     const hotCore = evaluateThermalRampRgb(0.98, crimsonHue);
 
-    // Monotonic warming from deep crimson -> orange-red -> warm amber -> white-amber center
-    expect(outer[0]).toBeGreaterThan(0.7);
+    // Monotonic warming from dark crimson boundary -> saturated red/orange -> fiery amber -> warm ivory center
+    expect(outer[0]).toBeGreaterThan(0.40);
+    expect(outer[0]).toBeLessThan(0.55);
+    expect(midOrange[0]).toBeGreaterThan(outer[0] * 1.9);
     expect(midOrange[1]).toBeGreaterThan(outer[1] * 4);
     expect(innerAmber[1]).toBeGreaterThan(midOrange[1]);
     expect(hotCore[1]).toBeGreaterThan(innerAmber[1]);
@@ -839,6 +876,178 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     } as any;
     mats.plasmaVortexMat.onBeforeCompile(vortexStub, {} as any);
     expect(vortexStub.fragmentShader).toContain('diffuseColor.a = opacity * clamp(0.32 + 0.68 * arcFilamentStep, 0.0, 1.0);');
+
+    mats.dispose();
+    registry.disposeAll();
+  });
+
+  it('7. ARC-059: separates Eco and Balanced/Cinematic hot-core calibration, prevents double thermal darkening, and enforces local A/R/C glyph contrast', () => {
+    // 1. Eco vs Balanced/Cinematic Hot-Core Calibration within immutable r = 0.145 geometry
+    expect(CORE_PLASMA_SHADER_CONFIG.cacheVersion).toBe('v5');
+    expect(CORE_PLASMA_SHADER_CONFIG.hotCoreGain.balanced).toBeCloseTo(0.94, 4);
+    expect(CORE_PLASMA_SHADER_CONFIG.hotCoreGain.cinematic).toBeCloseTo(1.06, 4);
+    expect(CORE_PLASMA_SHADER_CONFIG.hotCoreGain.balanced).toBeLessThan(
+      CORE_PLASMA_SHADER_CONFIG.hotCoreGain.cinematic
+    );
+    expect(CORE_PLASMA_SHADER_CONFIG.hotCoreGain.cinematic).toBeLessThan(1.45);
+
+    // Eco mechanism: createHotCoreTexture(256) compacts visible luminous footprint inside r = 0.145
+    const hotTex = createHotCoreTexture(256);
+    const hotData = (hotTex.image as any).__imageData as Uint8ClampedArray;
+    // Center peak (128, 128) retains alpha === 255
+    expect(hotData[(128 * 256 + 128) * 4 + 3]).toBe(255);
+    // Mid-radius (effR = 0.45 along +X: x = 128 + round(0.45 * 128) = 186, y = 128) has reduced alpha (< 135)
+    const midHotIdx = (128 * 256 + 186) * 4;
+    expect(hotData[midHotIdx + 3]).toBeLessThan(135);
+    expect(hotData[midHotIdx + 3]).toBeGreaterThan(70);
+    // Reaches zero alpha by effR >= 0.84 (x = 128 + round(0.86 * 128) = 238, y = 128) and corners
+    expect(hotData[(128 * 256 + 238) * 4 + 3]).toBe(0);
+    expect(hotData[3]).toBe(0);
+
+    // Procedural mechanism: Balanced & Cinematic apply per-tier uHotGain via mix(0.76, uHotGain, ...), while Eco uses NOOP
+    const registry = new ReactorTextureRegistry();
+    const bundle = registry.getBootstrapBundle(4, true);
+    const mats = createReactorMaterials('red', bundle);
+    expect(mats.singularityPointMat.opacity).toBeCloseTo(0.86, 4);
+
+    mats.applyGraphicsConfig(GRAPHICS_PRESETS.Eco, null);
+    const ecoHotStub = {
+      vertexShader: THREE.ShaderLib.basic.vertexShader,
+      fragmentShader: THREE.ShaderLib.basic.fragmentShader,
+      uniforms: {},
+    } as any;
+    mats.singularityPointMat.onBeforeCompile(ecoHotStub, {} as any);
+    expect(ecoHotStub.fragmentShader).toBe(THREE.ShaderLib.basic.fragmentShader);
+
+    for (const [preset, expectedGain] of [
+      [GRAPHICS_PRESETS.Balanced, 0.94],
+      [GRAPHICS_PRESETS.Cinematic, 1.06],
+    ] as const) {
+      mats.applyGraphicsConfig(preset, null);
+      const procHotStub = {
+        vertexShader: THREE.ShaderLib.basic.vertexShader,
+        fragmentShader: THREE.ShaderLib.basic.fragmentShader,
+        uniforms: {},
+      } as any;
+      mats.singularityPointMat.onBeforeCompile(procHotStub, {} as any);
+      expect(procHotStub.fragmentShader).toContain('mix(0.76, uHotGain, smoothstep(0.22, 0.88, arcHotLuma))');
+      expect(procHotStub.uniforms.uHotGain.value).toBeCloseTo(expectedGain, 4);
+    }
+
+    // 2. Coupled 3-Zone Thermal Separation (Preventing Double Darkening)
+    clearStaticTextureCache();
+    const thermalTex = createCoreThermalTexture(256);
+    const thermalData = (thermalTex.image as any).__imageData as Uint8ClampedArray;
+    const computeMapHeatAtPixel = (px: number, py: number): number => {
+      const idx = (py * 256 + px) * 4;
+      const rNorm = thermalData[idx] / 255;
+      const gNorm = thermalData[idx + 1] / 255;
+      const bNorm = thermalData[idx + 2] / 255;
+      return Math.max(0, Math.min(1, rNorm * 0.36 + gNorm * 0.44 + bNorm * 0.20));
+    };
+
+    // Center pixel (128, 128): warm ivory (moderated blue <= 190, not pure-white 230)
+    const centerTIdx = (128 * 256 + 128) * 4;
+    expect(thermalData[centerTIdx]).toBe(255);
+    expect(thermalData[centerTIdx + 2]).toBeLessThanOrEqual(190);
+    // Mid-zone pixel (r = 0.22 / 0.54 -> UV offset = round((0.22/0.54) * 0.46 * 256) = 48): full red/orange preserved
+    const midPx = 128 + Math.round((0.22 / 0.54) * 0.46 * 256);
+    const midTIdx = (128 * 256 + midPx) * 4;
+    expect(thermalData[midTIdx]).toBeGreaterThan(220);
+    expect(thermalData[midTIdx + 1]).toBeGreaterThan(80);
+    // Outer boundary pixel (effR ~ 0.86 -> x = 128 + 110 = 238, y = 128): dark crimson boundary
+    const outerTIdx = (128 * 256 + 238) * 4;
+    expect(thermalData[outerTIdx]).toBeLessThan(145);
+    expect(thermalData[outerTIdx + 1]).toBeLessThan(20);
+
+    // Feed actual texture-derived arcMapHeat into evaluateCoreThermalHeat to verify zero double darkening
+    const mapHeatCenter = computeMapHeatAtPixel(128, 128);
+    const mapHeatMid = computeMapHeatAtPixel(midPx, 128);
+    const mapHeatOuter = computeMapHeatAtPixel(238, 128);
+
+    const coupledCenterHeat = evaluateCoreThermalHeat(0.0, mapHeatCenter, 0.46, 1.0);
+    const coupledMidHeat = evaluateCoreThermalHeat(0.5, mapHeatMid, 0.46, 1.0);
+    const coupledOuterHeat = evaluateCoreThermalHeat(1.0, mapHeatOuter, 0.46, 1.0);
+
+    expect(coupledCenterHeat).toBeGreaterThan(0.88);
+    // Mid-zone stays firmly centered in the saturated red/orange transition [0.48, 0.58] (no double darkening!)
+    expect(coupledMidHeat).toBeGreaterThanOrEqual(0.48);
+    expect(coupledMidHeat).toBeLessThanOrEqual(0.58);
+    // Outer boundary drops cleanly into the dark crimson stop (< 0.16)
+    expect(coupledOuterHeat).toBeLessThan(0.16);
+
+    // Chromaticity saturation in mid/upper-mid transition (R / B > 6.5)
+    const crimsonHue: [number, number, number] = [1.0, 0.013, 0.027];
+    const midRamp = evaluateThermalRampRgb(coupledMidHeat, crimsonHue);
+    expect(midRamp[0]).toBeGreaterThan(0.95);
+    expect(midRamp[0] / Math.max(0.01, midRamp[2])).toBeGreaterThan(6.5);
+
+    // 3. Local A / R / C Glyph Contrast & Non-Emissive Bounds
+    clearStaticTextureCache();
+    const logoTex = createArcCenterLogoTexture(2048);
+    const logoCanvas = logoTex.image as any;
+    const scale = 2048 / 1024;
+
+    // Verify 3 restrained local radial shadow cushions at exact A (-215, -124), R (+215, -124), C (0, +248) positions
+    expect(logoCanvas.__radialGradients.length).toBe(3);
+    expect(logoCanvas.__radialGradients[0].cx).toBeCloseTo(1024 - 215 * scale, 2);
+    expect(logoCanvas.__radialGradients[0].cy).toBeCloseTo(1024 - 124 * scale, 2);
+    expect(logoCanvas.__radialGradients[1].cx).toBeCloseTo(1024 + 215 * scale, 2);
+    expect(logoCanvas.__radialGradients[1].cy).toBeCloseTo(1024 - 124 * scale, 2);
+    expect(logoCanvas.__radialGradients[2].cx).toBeCloseTo(1024, 2);
+    expect(logoCanvas.__radialGradients[2].cy).toBeCloseTo(1024 + 248 * scale, 2);
+    for (const rg of logoCanvas.__radialGradients) {
+      expect(rg.r1).toBeCloseTo(66 * scale, 2);
+      expect(rg.stops[0].color).toBe('rgba(5, 7, 10, 0.62)');
+    }
+
+    // Verify 3 cool titanium-silver face gradients with high opacity (>= 0.96) and post-tint linear luminance < 0.58
+    expect(logoCanvas.__linearGradients.length).toBe(3);
+    const srgbToLinear = (c255: number): number => {
+      const c = c255 / 255;
+      return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    };
+    const tintLinR = srgbToLinear(0xe2);
+    const tintLinG = srgbToLinear(0xe7);
+    const tintLinB = srgbToLinear(0xf0);
+    for (const lg of logoCanvas.__linearGradients) {
+      expect(lg.stops.length).toBe(3);
+      for (const st of lg.stops) {
+        const m = st.color.match(/rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)/);
+        expect(m).toBeTruthy();
+        const r = Number(m![1]);
+        const g = Number(m![2]);
+        const b = Number(m![3]);
+        const a = Number(m![4]);
+        // High opacity blocks red plasma bleed-through; cool silver tone (B >= R, no reddish bottom tint)
+        expect(a).toBeGreaterThanOrEqual(0.96);
+        expect(b).toBeGreaterThanOrEqual(r);
+        // Post-tint linear luminance strictly below 0.58 Bloom threshold
+        const postLuma =
+          (0.2126 * srgbToLinear(r) * tintLinR +
+            0.7152 * srgbToLinear(g) * tintLinG +
+            0.0722 * srgbToLinear(b) * tintLinB) *
+          a *
+          mats.arcCenterLogoMat.opacity;
+        expect(postLuma).toBeLessThan(0.58);
+        expect(postLuma).toBeGreaterThan(0.28);
+      }
+    }
+
+    // Verify dark obsidian contour pass (rgba(4, 6, 10, 0.96)), preserved 23*scale stroke width, and open C aperture
+    const contourStrokes = logoCanvas.__strokes.filter(
+      (s: any) => s.strokeStyle === 'rgba(4, 6, 10, 0.96)'
+    );
+    expect(contourStrokes.length).toBeGreaterThanOrEqual(5);
+    const faceStrokes = logoCanvas.__strokes.filter(
+      (s: any) => s.lineWidth === 23.0 * scale
+    );
+    expect(faceStrokes.length).toBeGreaterThanOrEqual(3);
+
+    // Verify arcCenterLogoMat remains strictly non-emissive MeshBasicMaterial with NormalBlending
+    expect(mats.arcCenterLogoMat).toBeInstanceOf(THREE.MeshBasicMaterial);
+    expect(mats.arcCenterLogoMat.blending).toBe(THREE.NormalBlending);
+    expect((mats.arcCenterLogoMat as any).emissive).toBeUndefined();
 
     mats.dispose();
     registry.disposeAll();
