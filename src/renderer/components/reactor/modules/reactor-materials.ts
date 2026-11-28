@@ -68,27 +68,27 @@ export function createReactorMaterials(
 
   // 1. OBSIDIAN TITANIUM — Ultra-smooth dark anodized primary chassis (dominant surface area).
   const anodizedBlack = new THREE.MeshStandardMaterial({
-    color: 0x37383a, metalness: 0.86, roughness: 0.380,
-    normalScale: new THREE.Vector2(0.32, 0.32), aoMapIntensity: 0.88, envMapIntensity: 1.18,
+    color: 0x37383a, metalness: 0.88, roughness: 0.320,
+    normalScale: new THREE.Vector2(0.32, 0.32), aoMapIntensity: 0.88, envMapIntensity: 1.32,
   });
 
   // 2. BRUSHED TITANIUM — Reserved strictly for thin razor trims & chamber crown bezel.
   const brushedTitanium = new THREE.MeshPhysicalMaterial({
-    color: 0x6a6b6c, metalness: 0.92, roughness: 0.274, anisotropy: 0.60, anisotropyRotation: 0.0,
+    color: 0x6a6b6c, metalness: 0.92, roughness: 0.220, anisotropy: 0.60, anisotropyRotation: 0.0,
     clearcoat: 0.12, clearcoatRoughness: 0.20, normalScale: new THREE.Vector2(0.38, 0.38),
-    aoMapIntensity: 0.84, envMapIntensity: 1.48,
+    aoMapIntensity: 0.84, envMapIntensity: 1.66,
   });
 
   // 3. DARK GUNMETAL — Crisp dark-steel framing, arches, diagonal rails & structural brackets.
   const ringFrameMat = new THREE.MeshStandardMaterial({
-    color: 0x4c5666, metalness: 0.89, roughness: 0.380, emissive: 0x000000, emissiveIntensity: 0.0,
-    normalScale: new THREE.Vector2(0.34, 0.34), envMapIntensity: 1.26,
+    color: 0x4c5666, metalness: 0.91, roughness: 0.245, emissive: 0x000000, emissiveIntensity: 0.0,
+    normalScale: new THREE.Vector2(0.34, 0.34), envMapIntensity: 1.48,
   });
 
   // 4. CARBON COMPOSITE — Deepest recessed 3K 2x2 diagonal twill weave trays & service decks.
   const darkCarbon = new THREE.MeshPhysicalMaterial({
-    color: 0x212122, metalness: 0.11, roughness: 0.452, clearcoat: 0.22, clearcoatRoughness: 0.28,
-    normalScale: new THREE.Vector2(0.62, 0.62), aoMapIntensity: 0.90, envMapIntensity: 0.76,
+    color: 0x212122, metalness: 0.08, roughness: 0.580, clearcoat: 0.22, clearcoatRoughness: 0.28,
+    normalScale: new THREE.Vector2(0.62, 0.62), aoMapIntensity: 0.90, envMapIntensity: 0.68,
   });
 
   // 5. OBSIDIAN CERAMIC — Ultra-matte recessed cavities, chamber well & trench beds.
@@ -99,8 +99,8 @@ export function createReactorMaterials(
 
   // 6. SMOKED COPPER — Rare functional electrical contacts, coils & grounding studs.
   const copperWinding = new THREE.MeshStandardMaterial({
-    color: 0x785f4e, metalness: 0.91, roughness: 0.311,
-    normalScale: new THREE.Vector2(0.36, 0.36), envMapIntensity: 1.32,
+    color: 0x785f4e, metalness: 0.91, roughness: 0.255,
+    normalScale: new THREE.Vector2(0.36, 0.36), envMapIntensity: 1.44,
   });
 
   const microMeshMat = new THREE.MeshStandardMaterial({
@@ -109,8 +109,8 @@ export function createReactorMaterials(
 
   // Tempered dark shroud for outer substation housings (distinct step between obsidian cradle & gunmetal saddle).
   const heatTintedMetal = new THREE.MeshStandardMaterial({
-    color: 0x3a4252, metalness: 0.88, roughness: 0.380, emissive: 0x000000,
-    normalScale: new THREE.Vector2(0.32, 0.32), envMapIntensity: 1.12,
+    color: 0x3a4252, metalness: 0.89, roughness: 0.300, emissive: 0x000000,
+    normalScale: new THREE.Vector2(0.32, 0.32), envMapIntensity: 1.36,
   });
 
   // 7. SMOKED OPTICAL GLASS — Premultiplied physical Fresnel rim + subtle diagonal sheen (transmission=0).
@@ -167,8 +167,8 @@ export function createReactorMaterials(
 
   // Core Cavity, White-Hot Plasma Source & Independent Plasma Layer Materials (ARC-056/057)
   const singularityFacetedMat = new THREE.MeshStandardMaterial({
-    color: 0x1e222a, metalness: 0.88, roughness: 0.26, emissive: 0x000000, emissiveIntensity: 0.0,
-    flatShading: true, transparent: false, envMapIntensity: 1.10,
+    color: 0x1e222a, metalness: 0.94, roughness: 0.19, emissive: 0x000000, emissiveIntensity: 0.0,
+    flatShading: true, transparent: false, envMapIntensity: 1.52,
   });
   const singularityInnerWireMat = new THREE.MeshBasicMaterial({
     color: currentColor.getHex(), wireframe: true, transparent: true, opacity: 0.28,
@@ -212,16 +212,18 @@ export function createReactorMaterials(
     color: 0x380e14,
     emissive: 0x000000,
     emissiveIntensity: 0.0,
-    roughness: 0.18,
-    metalness: 0.14,
+    roughness: 0.13,
+    metalness: 0.26,
+    envMapIntensity: 1.18,
   });
 
   const coreDiodeMat = new THREE.MeshStandardMaterial({
     color: 0x3e1017,
     emissive: 0x000000,
     emissiveIntensity: 0.0,
-    roughness: 0.15,
-    metalness: 0.16,
+    roughness: 0.11,
+    metalness: 0.28,
+    envMapIntensity: 1.22,
   });
 
   const arcCenterLogoMat = new THREE.MeshBasicMaterial({
@@ -261,7 +263,7 @@ export function createReactorMaterials(
 
     ringFrameMat.roughness = 1.0;
     ringFrameMat.normalMap = bundle.anodized.normal;
-    ringFrameMat.roughnessMap = bundle.anodized.roughness;
+    ringFrameMat.roughnessMap = bundle.gunmetalRoughness;
     ringFrameMat.needsUpdate = true;
 
     darkCarbon.color.setHex(0xffffff);
@@ -288,7 +290,7 @@ export function createReactorMaterials(
 
     heatTintedMetal.roughness = 1.0;
     heatTintedMetal.normalMap = bundle.anodized.normal;
-    heatTintedMetal.roughnessMap = bundle.anodized.roughness;
+    heatTintedMetal.roughnessMap = bundle.heatTintedRoughness;
     heatTintedMetal.needsUpdate = true;
   };
 
@@ -314,18 +316,18 @@ export function createReactorMaterials(
     }
 
     const envScale = Math.max(50, Math.min(150, config.envMapIntensity)) / 100;
-    anodizedBlack.envMapIntensity = 1.18 * envScale;
-    brushedTitanium.envMapIntensity = 1.48 * envScale;
-    ringFrameMat.envMapIntensity = 1.26 * envScale;
-    darkCarbon.envMapIntensity = 0.76 * envScale;
+    anodizedBlack.envMapIntensity = 1.32 * envScale;
+    brushedTitanium.envMapIntensity = 1.66 * envScale;
+    ringFrameMat.envMapIntensity = 1.48 * envScale;
+    darkCarbon.envMapIntensity = 0.68 * envScale;
     darkCeramic.envMapIntensity = 0.22 * envScale;
-    copperWinding.envMapIntensity = 1.32 * envScale;
-    heatTintedMetal.envMapIntensity = 1.12 * envScale;
-    singularityFacetedMat.envMapIntensity = 1.10 * envScale;
+    copperWinding.envMapIntensity = 1.44 * envScale;
+    heatTintedMetal.envMapIntensity = 1.36 * envScale;
+    singularityFacetedMat.envMapIntensity = 1.52 * envScale;
     opticGlass.envMapIntensity = 1.75 * envScale;
     outerGlassRingMat.envMapIntensity = 1.05 * envScale;
-    neonTubeMat.envMapIntensity = 0.85 * envScale;
-    coreDiodeMat.envMapIntensity = 0.85 * envScale;
+    neonTubeMat.envMapIntensity = 1.18 * envScale;
+    coreDiodeMat.envMapIntensity = 1.22 * envScale;
 
     // ARC-053/055: keep transmission=0 permanently (alpha-blended optical glass without extra pass)
     if (opticGlass.transmission !== 0.0) {

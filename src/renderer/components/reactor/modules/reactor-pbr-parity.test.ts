@@ -213,18 +213,26 @@ describe('ARC-055 — Seven-Material PBR Channel Inventory, Fallback & Three-Pat
     expect(mats.copperWinding.aoMap).toBeNull();
     expect(bundle.copper.ao).toBeUndefined();
 
-    // Scalar-color materials sharing anodized normal & roughness (NO map, NO AO)
+    // Scalar-color materials sharing anodized normal & dedicated gunmetal/heatTinted roughness (NO map, NO AO)
     expect(mats.ringFrameMat.map).toBeNull();
     expect(mats.ringFrameMat.normalMap).toBe(bundle.anodized.normal);
-    expect(mats.ringFrameMat.roughnessMap).toBe(bundle.anodized.roughness);
+    expect(mats.ringFrameMat.roughnessMap).toBe(bundle.gunmetalRoughness);
     expect(mats.ringFrameMat.aoMap).toBeNull();
     expect(mats.ringFrameMat.color.getHex()).toBe(0x4c5666);
 
     expect(mats.heatTintedMetal.map).toBeNull();
     expect(mats.heatTintedMetal.normalMap).toBe(bundle.anodized.normal);
-    expect(mats.heatTintedMetal.roughnessMap).toBe(bundle.anodized.roughness);
+    expect(mats.heatTintedMetal.roughnessMap).toBe(bundle.heatTintedRoughness);
     expect(mats.heatTintedMetal.aoMap).toBeNull();
     expect(mats.heatTintedMetal.color.getHex()).toBe(0x3a4252);
+
+    expect(registry.isOwnedTexture(bundle.gunmetalRoughness)).toBe(true);
+    expect(registry.isOwnedTexture(bundle.heatTintedRoughness)).toBe(true);
+    registry.updateFiltering(16, false);
+    expect(bundle.gunmetalRoughness.anisotropy).toBe(16);
+    expect(bundle.gunmetalRoughness.minFilter).toBe(THREE.LinearMipmapNearestFilter);
+    expect(bundle.heatTintedRoughness.anisotropy).toBe(16);
+    expect(bundle.heatTintedRoughness.minFilter).toBe(THREE.LinearMipmapNearestFilter);
 
     // Albedo-mapped materials have color === 0xffffff; all 7 roughness-mapped have roughness === 1.0
     for (const m of [mats.anodizedBlack, mats.brushedTitanium, mats.darkCarbon, mats.darkCeramic, mats.copperWinding]) {
@@ -277,13 +285,13 @@ describe('ARC-055 — Seven-Material PBR Channel Inventory, Fallback & Three-Pat
     }
 
     const expectedFallbacks = [
-      { name: 'anodizedBlack', mat: pathA.anodizedBlack, hex: 0x37383a, rough: 0.380, roughTex: bundleB.anodized.roughness, albedoTex: bundleB.anodized.albedo },
-      { name: 'ringFrameMat', mat: pathA.ringFrameMat, hex: 0x4c5666, rough: 0.380, roughTex: bundleB.anodized.roughness, albedoTex: null },
-      { name: 'heatTintedMetal', mat: pathA.heatTintedMetal, hex: 0x3a4252, rough: 0.380, roughTex: bundleB.anodized.roughness, albedoTex: null },
-      { name: 'brushedTitanium', mat: pathA.brushedTitanium, hex: 0x6a6b6c, rough: 0.274, roughTex: bundleB.brushedTitanium.roughness, albedoTex: bundleB.brushedTitanium.albedo },
-      { name: 'darkCarbon', mat: pathA.darkCarbon, hex: 0x212122, rough: 0.452, roughTex: bundleB.carbon.roughness, albedoTex: bundleB.carbon.albedo },
+      { name: 'anodizedBlack', mat: pathA.anodizedBlack, hex: 0x37383a, rough: 0.320, roughTex: bundleB.anodized.roughness, albedoTex: bundleB.anodized.albedo },
+      { name: 'ringFrameMat', mat: pathA.ringFrameMat, hex: 0x4c5666, rough: 0.245, roughTex: bundleB.gunmetalRoughness, albedoTex: null },
+      { name: 'heatTintedMetal', mat: pathA.heatTintedMetal, hex: 0x3a4252, rough: 0.300, roughTex: bundleB.heatTintedRoughness, albedoTex: null },
+      { name: 'brushedTitanium', mat: pathA.brushedTitanium, hex: 0x6a6b6c, rough: 0.220, roughTex: bundleB.brushedTitanium.roughness, albedoTex: bundleB.brushedTitanium.albedo },
+      { name: 'darkCarbon', mat: pathA.darkCarbon, hex: 0x212122, rough: 0.580, roughTex: bundleB.carbon.roughness, albedoTex: bundleB.carbon.albedo },
       { name: 'darkCeramic', mat: pathA.darkCeramic, hex: 0x2c2c2c, rough: 0.880, roughTex: bundleB.ceramic.roughness, albedoTex: bundleB.ceramic.albedo },
-      { name: 'copperWinding', mat: pathA.copperWinding, hex: 0x785f4e, rough: 0.311, roughTex: bundleB.copper.roughness, albedoTex: bundleB.copper.albedo },
+      { name: 'copperWinding', mat: pathA.copperWinding, hex: 0x785f4e, rough: 0.255, roughTex: bundleB.copper.roughness, albedoTex: bundleB.copper.albedo },
     ];
 
     for (const entry of expectedFallbacks) {
@@ -349,7 +357,7 @@ describe('ARC-055 — Seven-Material PBR Channel Inventory, Fallback & Three-Pat
     expect(bundleC512.hybridAssetsUsed).toBe(true);
     expect(decodeInvocations).toBe(2);
 
-    // Mean-centered hybrid vs procedural parity for anodized and carbon (tolerances from Section 5.5)
+    // Mean-centered hybrid vs procedural parity for anodized, carbon, gunmetalRoughness, heatTintedRoughness
     for (const key of ['anodized', 'carbon'] as const) {
       const albB = measureQuantizedLinearAlbedoMean(bundleB[key].albedo);
       const albC = measureQuantizedLinearAlbedoMean(bundleC[key].albedo);
@@ -362,6 +370,12 @@ describe('ARC-055 — Seven-Material PBR Channel Inventory, Fallback & Three-Pat
       expect(Math.abs(rghB - rghC), `${key} Path B vs C roughness mean`).toBeLessThanOrEqual(0.005);
       expect(Math.abs(aoB - aoC), `${key} Path B vs C AO mean`).toBeLessThanOrEqual(0.010);
     }
+    expect(
+      Math.abs(measureQuantizedScalarMean(bundleB.gunmetalRoughness) - measureQuantizedScalarMean(bundleC.gunmetalRoughness))
+    ).toBeLessThanOrEqual(0.005);
+    expect(
+      Math.abs(measureQuantizedScalarMean(bundleB.heatTintedRoughness) - measureQuantizedScalarMean(bundleC.heatTintedRoughness))
+    ).toBeLessThanOrEqual(0.005);
 
     // Non-hybrid materials remain procedural and keep identical channel inventory
     expect(bundleC.ceramic.ao).toBeUndefined();
@@ -371,20 +385,23 @@ describe('ARC-055 — Seven-Material PBR Channel Inventory, Fallback & Three-Pat
       5
     );
 
-    // Single-owner disposal on Path C
+    // Single-owner disposal on Path C including gunmetalRoughness and heatTintedRoughness
     const matsC = createReactorMaterials('crimson', bundleC);
     const disposed = new Map<THREE.Texture, number>();
+    const track = (tex?: THREE.Texture) => {
+      if (!tex) return;
+      disposed.set(tex, 0);
+      const orig = tex.dispose.bind(tex);
+      tex.dispose = () => {
+        disposed.set(tex, (disposed.get(tex) ?? 0) + 1);
+        orig();
+      };
+    };
     for (const set of [bundleC.anodized, bundleC.brushedTitanium, bundleC.carbon, bundleC.ceramic, bundleC.copper]) {
-      for (const tex of [set.albedo, set.normal, set.roughness, set.ao]) {
-        if (!tex) continue;
-        disposed.set(tex, 0);
-        const orig = tex.dispose.bind(tex);
-        tex.dispose = () => {
-          disposed.set(tex, (disposed.get(tex) ?? 0) + 1);
-          orig();
-        };
-      }
+      for (const tex of [set.albedo, set.normal, set.roughness, set.ao]) track(tex);
     }
+    track(bundleC.gunmetalRoughness);
+    track(bundleC.heatTintedRoughness);
     matsC.dispose();
     for (const c of disposed.values()) expect(c).toBe(0);
     regC.disposeAll();
@@ -392,3 +409,4 @@ describe('ARC-055 — Seven-Material PBR Channel Inventory, Fallback & Three-Pat
     regB.disposeAll();
   });
 });
+

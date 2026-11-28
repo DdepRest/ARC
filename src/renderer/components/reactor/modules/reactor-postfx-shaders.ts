@@ -75,9 +75,9 @@ export interface GtaoPassSettings {
 
 export function resolveGtaoPassSettings(isFullGtao: boolean): GtaoPassSettings {
   return {
-    blendIntensity: isFullGtao ? 0.52 : 0.30,
+    blendIntensity: isFullGtao ? 0.42 : 0.36,
     gtaoMaterial: {
-      radius: isFullGtao ? 0.56 : 0.44,
+      radius: isFullGtao ? 0.46 : 0.38,
       samples: isFullGtao ? 14 : 8,
       distanceExponent: 1.6,
       thickness: 1.15,

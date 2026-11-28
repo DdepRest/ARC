@@ -616,8 +616,13 @@ export function createTriangularReticleTexture(size = 512): THREE.CanvasTexture 
  */
 export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
   if (cachedArcLogo) {
-    cachedArcLogo.needsUpdate = true;
-    return cachedArcLogo;
+    const cachedImg = cachedArcLogo.image as { width?: number; height?: number } | undefined;
+    if (cachedImg?.width === size && cachedImg?.height === size) {
+      cachedArcLogo.needsUpdate = true;
+      return cachedArcLogo;
+    }
+    cachedArcLogo.dispose();
+    cachedArcLogo = null;
   }
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -639,7 +644,7 @@ export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
     ];
 
     // 1. Unified Integrated Triangular Emblem Frame (open center so the emissive core remains visible)
-    //    Single clean structural bridge locking A - R - C into one cohesive emblem without opaque backing plates
+    //    4-layer machined bridge locking A - R - C into one cohesive mechanical emblem without opaque backing plates
     const drawSegmentWithGap = (x1: number, y1: number, x2: number, y2: number, gapRadius: number) => {
       const dx = x2 - x1;
       const dy = y2 - y1;
@@ -651,15 +656,23 @@ export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
       const endX = x2 - ux * gapRadius;
       const endY = y2 - uy * gapRadius;
 
-      // Recessed dark anodized channel bed under connecting bar
+      // Layer 1: Dark recessed channel bed under connecting bar
       ctx.beginPath();
-      ctx.strokeStyle = 'rgba(6, 8, 12, 0.64)';
-      ctx.lineWidth = 6.5 * scale;
+      ctx.strokeStyle = 'rgba(6, 8, 12, 0.78)';
+      ctx.lineWidth = 8.5 * scale;
       ctx.moveTo(startX, startY);
       ctx.lineTo(endX, endY);
       ctx.stroke();
 
-      // Machined dark-titanium connecting bridge visually uniting A - R - C without glare
+      // Layer 2: Machined gunmetal side wall
+      ctx.beginPath();
+      ctx.strokeStyle = 'rgba(72, 78, 88, 0.56)';
+      ctx.lineWidth = 4.8 * scale;
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+
+      // Layer 3: Machined dark-titanium connecting bridge face visually uniting A - R - C without glare
       ctx.beginPath();
       ctx.strokeStyle = 'rgba(148, 154, 164, 0.40)';
       ctx.lineWidth = 2.6 * scale;
@@ -667,7 +680,7 @@ export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
       ctx.lineTo(endX, endY);
       ctx.stroke();
 
-      // Precision recessed end-notches anchoring each connecting bridge toward its glyph
+      // Layer 4: Precision recessed end-notches anchoring each connecting bridge toward its glyph
       const nx = -uy;
       const ny = ux;
       const tick = 5.5 * scale;
@@ -686,23 +699,26 @@ export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
     drawSegmentWithGap(letters[1].x, letters[1].y, letters[2].x, letters[2].y, gapR);
     drawSegmentWithGap(letters[2].x, letters[2].y, letters[0].x, letters[0].y, gapR);
 
-    // 2. Custom Geometric A, R, C Vector Glyphs — crisp dark obsidian boundary, open internal counters,
-    //    and cool machined titanium-silver face strictly below the 0.58 Bloom threshold
+    // 2. Custom Geometric A, R, C Vector Glyphs — 4-layer machined metal architecture:
+    //    Layer 1: Dark recessed seat | Layer 2: Gunmetal side wall | Layer 3: Directional titanium face | Layer 4: Chamfer & tool-path groove
     const strokeGlyphPath = (
       char: string,
       gx: number,
       gy: number,
       h: number,
       w: number,
-      sw: number,
-      isContourPass: boolean
+      baseSw: number,
+      legAdd: number,
+      crossAdd: number,
+      stemAdd: number,
+      termPad: number,
+      arcPad: number
     ) => {
-      const termPad = isContourPass ? 4.5 * scale : 0;
-      ctx.lineWidth = isContourPass ? sw + 14 * scale : sw;
       if (char === 'A') {
         const legLen = Math.hypot(w, 2 * h) || 1;
         const padX = (w / legLen) * termPad;
         const padY = ((2 * h) / legLen) * termPad;
+        ctx.lineWidth = baseSw + legAdd;
         ctx.beginPath();
         ctx.moveTo(gx - w - padX, gy + h + padY);
         ctx.lineTo(gx, gy - h);
@@ -711,7 +727,7 @@ export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
 
         // Lowered crossbar with leaner contour offset preserves the open triangular counter window of A
         ctx.beginPath();
-        ctx.lineWidth = (isContourPass ? sw + 8 * scale : sw) * 0.78;
+        ctx.lineWidth = (baseSw + crossAdd) * 0.78;
         ctx.moveTo(gx - w * 0.58, gy + h * 0.28);
         ctx.lineTo(gx + w * 0.58, gy + h * 0.28);
         ctx.stroke();
@@ -723,7 +739,7 @@ export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
         const bowlRadius = (h + 2 * scale) * 0.5;
         const bowlCenterY = gy - h + bowlRadius;
 
-        ctx.lineWidth = isContourPass ? sw + 10 * scale : sw;
+        ctx.lineWidth = baseSw + stemAdd;
         ctx.beginPath();
         ctx.moveTo(leftX, gy + h + termPad);
         ctx.lineTo(leftX, gy - h);
@@ -735,13 +751,13 @@ export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
         const legDx = w * 0.76;
         const legDy = h - (2 * scale + 3 * scale);
         const legLen = Math.hypot(legDx, legDy) || 1;
-        ctx.lineWidth = isContourPass ? sw + 14 * scale : sw;
+        ctx.lineWidth = baseSw + legAdd;
         ctx.beginPath();
         ctx.moveTo(gx + w * 0.20, midY + 3 * scale);
         ctx.lineTo(gx + w * 0.96 + (legDx / legLen) * termPad, gy + h + (legDy / legLen) * termPad);
         ctx.stroke();
       } else if (char === 'C') {
-        const arcPad = isContourPass ? 0.024 : 0;
+        ctx.lineWidth = baseSw + legAdd;
         ctx.beginPath();
         ctx.arc(gx + 5 * scale, gy, h * 0.94, (0.26 - arcPad) * Math.PI, (1.74 + arcPad) * Math.PI, false);
         ctx.stroke();
@@ -767,21 +783,32 @@ export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
       const h = 68 * scale;
       const w = 53 * scale;
 
-      // Pass 1: Tight obsidian machined bezel contour around all glyph strokes and open terminals
+      // Layer 1: Dark recessed seat around all glyph strokes and open terminals
       ctx.strokeStyle = 'rgba(4, 6, 10, 0.96)';
-      strokeGlyphPath(char, gx, gy, h, w, sw, true);
+      strokeGlyphPath(char, gx, gy, h, w, sw, 14 * scale, 8 * scale, 10 * scale, 4.5 * scale, 0.024);
 
-      // Pass 2: Cool machined titanium-silver face (high opacity blocks red bleed; post-tint L <= 0.52 < 0.58 Bloom threshold)
-      const metalGrad = ctx.createLinearGradient(gx, gy - h, gx, gy + h);
-      metalGrad.addColorStop(0, 'rgba(210, 218, 228, 0.98)');
+      // Layer 2: Machined gunmetal side wall (top-left to bottom-right depth transition)
+      const sideGrad = ctx.createLinearGradient(gx - w, gy - h, gx + w, gy + h);
+      sideGrad.addColorStop(0, 'rgba(74, 82, 94, 0.98)');
+      sideGrad.addColorStop(1, 'rgba(28, 32, 40, 0.98)');
+      ctx.strokeStyle = sideGrad;
+      strokeGlyphPath(char, gx, gy, h, w, sw, 4.5 * scale, 2.6 * scale, 3.2 * scale, 1.5 * scale, 0.008);
+
+      // Layer 3: Directionally illuminated titanium face (post-tint NormalBlending L_final <= 0.56 < 0.58 Bloom threshold)
+      const metalGrad = ctx.createLinearGradient(gx - w, gy - h, gx + w, gy + h);
+      metalGrad.addColorStop(0, 'rgba(206, 214, 224, 0.98)');
       metalGrad.addColorStop(0.52, 'rgba(182, 190, 202, 0.97)');
-      metalGrad.addColorStop(1, 'rgba(164, 172, 184, 0.97)');
+      metalGrad.addColorStop(1, 'rgba(160, 168, 180, 0.97)');
       ctx.strokeStyle = metalGrad;
-      strokeGlyphPath(char, gx, gy, h, w, sw, false);
+      strokeGlyphPath(char, gx, gy, h, w, sw, 0, 0, 0, 0, 0);
 
-      // Pass 3: Cool silver machined micro-ridge highlight (replaces reddish stroke for sharp contrast over plasma)
-      ctx.strokeStyle = 'rgba(228, 234, 244, 0.34)';
-      strokeGlyphPath(char, gx, gy, h, w, 2.6 * scale, false);
+      // Layer 4a: Restrained tool-path groove along stroke centerline
+      ctx.strokeStyle = 'rgba(46, 52, 64, 0.34)';
+      strokeGlyphPath(char, gx, gy, h, w, 4.2 * scale, 0, 0, 0, 0, 0);
+
+      // Layer 4b: Thin chamfer micro-ridge highlight
+      ctx.strokeStyle = 'rgba(214, 222, 232, 0.28)';
+      strokeGlyphPath(char, gx, gy, h, w, 2.0 * scale, 0, 0, 0, 0, 0);
       ctx.restore();
     };
 
@@ -800,4 +827,5 @@ export function createArcCenterLogoTexture(size = 2048): THREE.CanvasTexture {
   cachedArcLogo = texture;
   return texture;
 }
+
 

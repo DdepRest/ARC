@@ -183,8 +183,8 @@ describe('ARC-055 — Cook-Torrance GGX Softbox-Panel-Only Specular Audit', () =
   it('1. verifies PMREM backdrop 0x030406 and active panel configuration across Eco, Balanced, High', () => {
     const expectedCounts: Record<GraphicsPmremQuality, number> = {
       eco: 6,      // #1, #2, #3, #4, #5a, #5b
-      standard: 8, // + #6, #7
-      high: 9,     // + #8
+      standard: 9, // + #6, #7, #8 (1.85)
+      high: 9,     // + #6, #7, #8 (2.15)
     };
 
     for (const quality of ['eco', 'standard', 'high'] as GraphicsPmremQuality[]) {

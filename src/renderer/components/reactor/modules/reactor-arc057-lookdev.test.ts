@@ -39,8 +39,14 @@ import {
   resolveEffectiveFxaa,
   resolveGtaoPassSettings,
 } from './reactor-postfx-shaders';
+import { createReactorPostFX } from './reactor-postfx';
 import type { GpuCapabilities } from './reactor-gpu-capabilities';
 import { GRAPHICS_PRESETS, type GraphicsConfig } from '../../../features/settings/logic/graphics-presets';
+
+type RecordedPathCmd =
+  | { type: 'moveTo'; x: number; y: number }
+  | { type: 'lineTo'; x: number; y: number }
+  | { type: 'arc'; x: number; y: number; r: number; startAngle: number; endAngle: number; counterclockwise?: boolean };
 
 function ensureCanvas2dMock() {
   const makeCtx = (canvasObj: {
@@ -50,15 +56,20 @@ function ensureCanvas2dMock() {
     __gradientStops?: Array<{ offset: number; color: string }>;
     __radialGradients?: Array<{ cx: number; cy: number; r0: number; r1: number; stops: Array<{ offset: number; color: string }> }>;
     __linearGradients?: Array<{ x0: number; y0: number; x1: number; y1: number; stops: Array<{ offset: number; color: string }> }>;
-    __strokes?: Array<{ lineWidth: number; strokeStyle: any }>;
+    __strokes?: Array<{ lineWidth: number; lineCap: string; lineJoin: string; strokeStyle: any; commands: RecordedPathCmd[] }>;
+    __fills?: Array<{ fillStyle: any; commands: RecordedPathCmd[] }>;
     __arcs?: Array<{ x: number; y: number; r: number; startAngle: number; endAngle: number }>;
   }) => {
     let activeFillStyle: any = null;
     let activeStrokeStyle: any = null;
     let activeLineWidth = 1;
+    let activeLineCap = 'butt';
+    let activeLineJoin = 'miter';
+    let currentPath: RecordedPathCmd[] = [];
     canvasObj.__radialGradients = [];
     canvasObj.__linearGradients = [];
     canvasObj.__strokes = [];
+    canvasObj.__fills = [];
     canvasObj.__arcs = [];
     const parseCssRgba = (color: string): [number, number, number, number] => {
       const m = color.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
@@ -150,11 +161,33 @@ function ensureCanvas2dMock() {
         canvasObj.__linearGradients!.push({ x0, y0, x1, y1, stops });
         return lg;
       },
-      arc: (x: number, y: number, r: number, startAngle: number, endAngle: number) => {
+      beginPath: () => {
+        currentPath = [];
+      },
+      moveTo: (x: number, y: number) => {
+        currentPath.push({ type: 'moveTo', x, y });
+      },
+      lineTo: (x: number, y: number) => {
+        currentPath.push({ type: 'lineTo', x, y });
+      },
+      arc: (x: number, y: number, r: number, startAngle: number, endAngle: number, counterclockwise?: boolean) => {
         canvasObj.__arcs!.push({ x, y, r, startAngle, endAngle });
+        currentPath.push({ type: 'arc', x, y, r, startAngle, endAngle, counterclockwise });
       },
       stroke: () => {
-        canvasObj.__strokes!.push({ lineWidth: activeLineWidth, strokeStyle: activeStrokeStyle });
+        canvasObj.__strokes!.push({
+          lineWidth: activeLineWidth,
+          lineCap: activeLineCap,
+          lineJoin: activeLineJoin,
+          strokeStyle: activeStrokeStyle,
+          commands: currentPath.map((c) => ({ ...c })),
+        });
+      },
+      fill: () => {
+        canvasObj.__fills!.push({
+          fillStyle: activeFillStyle,
+          commands: currentPath.map((c) => ({ ...c })),
+        });
       },
       measureText: () => ({ width: 40 }),
       canvas: canvasObj,
@@ -164,6 +197,8 @@ function ensureCanvas2dMock() {
         if (prop === 'fillStyle') activeFillStyle = value;
         if (prop === 'strokeStyle') activeStrokeStyle = value;
         if (prop === 'lineWidth') activeLineWidth = Number(value);
+        if (prop === 'lineCap') activeLineCap = String(value);
+        if (prop === 'lineJoin') activeLineJoin = String(value);
         target[prop as string] = value;
         return true;
       },
@@ -530,6 +565,28 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
 
     const balancedGtao = resolveGtaoPassSettings(false);
     const cinematicGtao = resolveGtaoPassSettings(true);
+    expect(balancedGtao).toEqual({
+      blendIntensity: 0.36,
+      gtaoMaterial: {
+        radius: 0.38,
+        distanceExponent: 1.6,
+        thickness: 1.15,
+        scale: 1.0,
+        samples: 8,
+        distanceFallOff: 0.9,
+      },
+    });
+    expect(cinematicGtao).toEqual({
+      blendIntensity: 0.42,
+      gtaoMaterial: {
+        radius: 0.46,
+        distanceExponent: 1.6,
+        thickness: 1.15,
+        scale: 1.0,
+        samples: 14,
+        distanceFallOff: 0.9,
+      },
+    });
     expect(balancedGtao.blendIntensity).toBeLessThan(cinematicGtao.blendIntensity);
 
     // Suppress redundant FXAA at MSAA 4x, preserve at MSAA 0/2
@@ -1012,10 +1069,24 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       }
     }
 
-    // 3. Local A / R / C Glyph Contrast & Non-Emissive Bounds
+    // 3. 4-Layer Machined A / R / C Emblem Architecture, Counter Openness, Analytical NormalBlending Brightness & Cache/Opacity Lifecycle
     clearStaticTextureCache();
+    const logoTex1024 = createArcCenterLogoTexture(1024);
+    expect((logoTex1024.image as any).width).toBe(1024);
+    // Same size returns cached instance
+    expect(createArcCenterLogoTexture(1024)).toBe(logoTex1024);
+    let disposed1024 = 0;
+    const origDispose1024 = logoTex1024.dispose.bind(logoTex1024);
+    logoTex1024.dispose = () => {
+      disposed1024++;
+      origDispose1024();
+    };
+    // Requesting a different size disposes previous cached texture and creates a new 2048x2048 texture
     const logoTex = createArcCenterLogoTexture(2048);
+    expect(disposed1024).toBe(1);
+    expect(logoTex).not.toBe(logoTex1024);
     const logoCanvas = logoTex.image as any;
+    expect(logoCanvas.width).toBe(2048);
     const scale = 2048 / 1024;
 
     // Verify 3 restrained local radial shadow cushions at exact A (-215, -124), R (+215, -124), C (0, +248) positions
@@ -1031,8 +1102,13 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
       expect(rg.stops[0].color).toBe('rgba(5, 7, 10, 0.62)');
     }
 
-    // Verify 3 cool titanium-silver face gradients with high opacity (>= 0.96) and post-tint linear luminance < 0.58
-    expect(logoCanvas.__linearGradients.length).toBe(3);
+    // Verify 6 linear gradients: 3 Layer-2 gunmetal side-wall gradients (2 stops) + 3 Layer-3 titanium face gradients (3 stops)
+    expect(logoCanvas.__linearGradients.length).toBe(6);
+    const sideGradients = logoCanvas.__linearGradients.filter((lg: any) => lg.stops.length === 2);
+    const faceGradients = logoCanvas.__linearGradients.filter((lg: any) => lg.stops.length === 3);
+    expect(sideGradients.length).toBe(3);
+    expect(faceGradients.length).toBe(3);
+
     const srgbToLinear = (c255: number): number => {
       const c = c255 / 255;
       return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
@@ -1040,46 +1116,323 @@ describe('ARC-057 — Plasma Look Development, Material Separation & Render Cali
     const tintLinR = srgbToLinear(0xe2);
     const tintLinG = srgbToLinear(0xe7);
     const tintLinB = srgbToLinear(0xf0);
-    for (const lg of logoCanvas.__linearGradients) {
-      expect(lg.stops.length).toBe(3);
+    const L_bg = 0.60;
+
+    // Analytical Canvas sRGB -> linear -> material tint -> texture alpha -> material opacity -> NormalBlending over L_bg = 0.60
+    for (const lg of faceGradients) {
       for (const st of lg.stops) {
         const m = st.color.match(/rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)/);
         expect(m).toBeTruthy();
         const r = Number(m![1]);
         const g = Number(m![2]);
         const b = Number(m![3]);
-        const a = Number(m![4]);
-        // High opacity blocks red plasma bleed-through; cool silver tone (B >= R, no reddish bottom tint)
-        expect(a).toBeGreaterThanOrEqual(0.96);
+        const aTex = Number(m![4]);
+        expect(aTex).toBeGreaterThanOrEqual(0.96);
         expect(b).toBeGreaterThanOrEqual(r);
-        // Post-tint linear luminance strictly below 0.58 Bloom threshold
-        const postLuma =
-          (0.2126 * srgbToLinear(r) * tintLinR +
-            0.7152 * srgbToLinear(g) * tintLinG +
-            0.0722 * srgbToLinear(b) * tintLinB) *
-          a *
-          mats.arcCenterLogoMat.opacity;
-        expect(postLuma).toBeLessThan(0.58);
-        expect(postLuma).toBeGreaterThan(0.28);
+
+        const lSrc =
+          0.2126 * srgbToLinear(r) * tintLinR +
+          0.7152 * srgbToLinear(g) * tintLinG +
+          0.0722 * srgbToLinear(b) * tintLinB;
+        expect(lSrc).toBeLessThan(0.58);
+        expect(lSrc).toBeGreaterThan(0.28);
+
+        for (const matOpacity of [0.95, 0.96]) {
+          const alphaEff = aTex * matOpacity;
+          const lFinal = lSrc * alphaEff + L_bg * (1.0 - alphaEff);
+          expect(lFinal).toBeLessThan(0.58);
+          expect(lFinal).toBeGreaterThan(0.28);
+        }
       }
     }
 
-    // Verify dark obsidian contour pass (rgba(4, 6, 10, 0.96)), preserved 23*scale stroke width, and open C aperture
-    const contourStrokes = logoCanvas.__strokes.filter(
-      (s: any) => s.strokeStyle === 'rgba(4, 6, 10, 0.96)'
-    );
-    expect(contourStrokes.length).toBeGreaterThanOrEqual(5);
-    const faceStrokes = logoCanvas.__strokes.filter(
-      (s: any) => s.lineWidth === 23.0 * scale
-    );
-    expect(faceStrokes.length).toBeGreaterThanOrEqual(3);
+    // Verify all 4 layers exist in recorded strokes
+    expect(logoCanvas.__strokes.filter((s: any) => s.strokeStyle === 'rgba(4, 6, 10, 0.96)').length).toBeGreaterThanOrEqual(5);
+    expect(logoCanvas.__strokes.filter((s: any) => s.lineWidth === 23.0 * scale).length).toBeGreaterThanOrEqual(3);
+    expect(logoCanvas.__strokes.filter((s: any) => s.strokeStyle === 'rgba(46, 52, 64, 0.34)').length).toBeGreaterThanOrEqual(5);
+    expect(logoCanvas.__strokes.filter((s: any) => s.strokeStyle === 'rgba(214, 222, 232, 0.28)').length).toBeGreaterThanOrEqual(5);
+
+    // Path-command geometry verification: internal counters of A, R (true inner D-bowl center), C, and center (cx, cy) remain open
+    const cx = 1024;
+    const cy = 1024;
+    const h = 68 * scale;
+    const w = 53 * scale;
+    const distToSegment = (px: number, py: number, x1: number, y1: number, x2: number, y2: number): number => {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const l2 = dx * dx + dy * dy;
+      if (l2 <= 1e-8) return Math.hypot(px - x1, py - y1);
+      const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / l2));
+      return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+    };
+    const minDistToStrokeCommands = (px: number, py: number, cmds: RecordedPathCmd[]): number => {
+      let curX = 0;
+      let curY = 0;
+      let minDist = Infinity;
+      for (const cmd of cmds) {
+        if (cmd.type === 'moveTo') {
+          curX = cmd.x;
+          curY = cmd.y;
+        } else if (cmd.type === 'lineTo') {
+          minDist = Math.min(minDist, distToSegment(px, py, curX, curY, cmd.x, cmd.y));
+          curX = cmd.x;
+          curY = cmd.y;
+        } else if (cmd.type === 'arc') {
+          // Sample dense points along arc and track endpoint
+          const steps = 48;
+          for (let i = 0; i <= steps; i++) {
+            const ang = cmd.startAngle + ((cmd.endAngle - cmd.startAngle) * i) / steps;
+            const ax = cmd.x + Math.cos(ang) * cmd.r;
+            const ay = cmd.y + Math.sin(ang) * cmd.r;
+            minDist = Math.min(minDist, Math.hypot(px - ax, py - ay));
+          }
+          curX = cmd.x + Math.cos(cmd.endAngle) * cmd.r;
+          curY = cmd.y + Math.sin(cmd.endAngle) * cmd.r;
+        }
+      }
+      return minDist;
+    };
+
+    const aGx = cx - 215 * scale;
+    const aGy = cy - 124 * scale;
+    // Center of A's upper triangular counter window above crossbar (gy + h*0.28) and below apex (gy - h)
+    const aCounterPt = { x: aGx, y: aGy - h * 0.10 };
+
+    const rGx = cx + 215 * scale;
+    const rGy = cy - 124 * scale;
+    const rLeftX = rGx - w * 0.88;
+    const rBowlApexX = rGx + w * 0.26;
+    const rBowlRadius = (h + 2 * scale) * 0.5;
+    const rBowlCenterY = rGy - h + rBowlRadius;
+    // Exact center of R's inner D-bowl counter between vertical stem (rLeftX) and outer arc apex (rBowlApexX + rBowlRadius)
+    const rCounterPt = { x: (rLeftX + rBowlApexX + rBowlRadius) * 0.5, y: rBowlCenterY };
+
+    const cGx = cx;
+    const cGy = cy + 248 * scale;
+    const cCounterPt = { x: cGx + 5 * scale, y: cGy };
+    const cOpeningPt = { x: cGx + 5 * scale + h * 0.94, y: cGy };
+    const coreCenterPt = { x: cx, y: cy };
+
+    const safetyMargin = 1.5 * scale;
+    for (const pt of [aCounterPt, rCounterPt, cCounterPt, cOpeningPt, coreCenterPt]) {
+      for (const strokeSnap of logoCanvas.__strokes) {
+        const d = minDistToStrokeCommands(pt.x, pt.y, strokeSnap.commands);
+        expect(d).toBeGreaterThan(strokeSnap.lineWidth * 0.5 + safetyMargin);
+      }
+    }
+
+    // Only the 3 local radial shadow cushions are filled, and center (cx, cy) lies strictly outside every fill() snapshot
+    expect(logoCanvas.__fills.length).toBe(3);
+    for (const fillSnap of logoCanvas.__fills) {
+      const arcCmd = fillSnap.commands.find((c: RecordedPathCmd) => c.type === 'arc') as Extract<RecordedPathCmd, { type: 'arc' }>;
+      expect(arcCmd).toBeTruthy();
+      expect(Math.hypot(cx - arcCmd.x, cy - arcCmd.y)).toBeGreaterThan(arcCmd.r + 120 * scale);
+    }
 
     // Verify arcCenterLogoMat remains strictly non-emissive MeshBasicMaterial with NormalBlending
     expect(mats.arcCenterLogoMat).toBeInstanceOf(THREE.MeshBasicMaterial);
     expect(mats.arcCenterLogoMat.blending).toBe(THREE.NormalBlending);
     expect((mats.arcCenterLogoMat as any).emissive).toBeUndefined();
 
+    // Verify runtime arcCenterLogoMat.opacity lifecycle via createReactorStateDriver
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(24, 16 / 9, 0.5, 500);
+    camera.position.set(2.2, 1.6, 41.2);
+    const lighting = createReactorLighting(scene, 0xff1e2e);
+    const geometry = buildReactorGeometry(scene, mats, lighting, 'high');
+    let activeState = 'idle';
+    let activePower = 1.0;
+    const activeConfig: GraphicsConfig = { ...GRAPHICS_PRESETS.Balanced };
+
+    const driver = createReactorStateDriver({
+      scene,
+      camera,
+      renderer: { getContext: () => ({ isContextLost: () => false }) } as any,
+      materials: mats,
+      lighting,
+      geometry,
+      particles: {
+        sparks: null,
+        dustParticles: null,
+        containmentLattice: null,
+        dataNodes: null,
+        nebulaMat: null,
+        nebulaMesh: null,
+      } as any,
+      postfx: {
+        composer: { render: () => {} },
+        bloomPass: { enabled: true, strength: 0.2, radius: 0.22, threshold: 0.58 },
+      } as any,
+      getSettingsStore: () => ({
+        reactorColorTheme: 'red',
+        graphicsQuality: 'Medium',
+        graphicsConfig: activeConfig,
+        reactorPower: activePower,
+        reactorSpeed: 1.0,
+      }),
+      getSystemStore: () => ({ cpuUsage: 15, ramUsage: 30 }),
+      getUIStore: () => ({}),
+      getReactorState: () => activeState,
+      getIntensity: () => 1.0,
+      getAudioTargets: () => ({ bassTarget: 0, midTarget: 0, trebleTarget: 0, currentAudioTarget: 0 }),
+      getCoreCenter: () => ({ x: 640, y: 360 }),
+      getCoreScale: () => 1.0,
+      getEffectiveConfig: () => activeConfig,
+    });
+
+    for (let i = 0; i < 20; i++) driver.updateFrame(0.032);
+    const activeLogoOpacity = mats.arcCenterLogoMat.opacity;
+    expect(activeLogoOpacity).toBeGreaterThan(0);
+    expect(activeLogoOpacity).toBeLessThanOrEqual(0.96);
+
+    activeState = 'off';
+    for (let i = 0; i < 8; i++) driver.updateFrame(0.05);
+    const midOffOpacity = mats.arcCenterLogoMat.opacity;
+    expect(midOffOpacity).toBeLessThan(activeLogoOpacity);
+    expect(midOffOpacity).toBeGreaterThan(0);
+
+    for (let i = 0; i < 80; i++) driver.updateFrame(0.05);
+    expect(mats.arcCenterLogoMat.opacity).toBe(0);
+
+    activeState = 'idle';
+    activePower = 0;
+    for (let i = 0; i < 80; i++) driver.updateFrame(0.05);
+    expect(mats.arcCenterLogoMat.opacity).toBe(0);
+
     mats.dispose();
     registry.disposeAll();
   });
+
+  it('8. ARC-060: enforces symmetric EffectComposer MSAA render targets, disposal on samples/type changes, and consistent multi-frame RenderPass readBuffer', () => {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(24, 16 / 9, 0.5, 500);
+    const caps: GpuCapabilities = {
+      isWebGL2: true,
+      maxTextureSize: 8192,
+      maxAnisotropy: 16,
+      maxSamples: 4,
+      supportsHalfFloatColorBuffer: true,
+      supportsDisjointTimerQuery: true,
+      supportsShadows: true,
+      vendor: 'NVIDIA Corporation',
+      rendererName: 'ANGLE (NVIDIA GeForce RTX 4070)',
+      isSoftwareGl: false,
+    };
+
+    let currentDpr = 1;
+    const mockRenderer = {
+      toneMapping: THREE.NoToneMapping,
+      toneMappingExposure: 1.0,
+      getPixelRatio: () => currentDpr,
+      setPixelRatio: (dpr: number) => {
+        currentDpr = dpr;
+      },
+      getSize: (v: THREE.Vector2) => v.set(1280, 720),
+      setSize: () => {},
+      getDrawingBufferSize: (v: THREE.Vector2) => v.set(1280 * currentDpr, 720 * currentDpr),
+      capabilities: { isWebGL2: true, maxSamples: 4 },
+      getRenderTarget: () => null,
+      setRenderTarget: () => {},
+      clear: () => {},
+      render: () => {},
+    } as unknown as THREE.WebGLRenderer;
+
+    const postfx = createReactorPostFX(scene, camera, mockRenderer, 1280, 720, GRAPHICS_PRESETS.Balanced, caps);
+    const rt1 = postfx.composer.renderTarget1;
+    const rt2 = postfx.composer.renderTarget2;
+
+    // Initial MSAA symmetry
+    expect(rt1.samples).toBe(2);
+    expect(rt2.samples).toBe(2);
+    expect(rt1.samples).toBe(rt2.samples);
+
+    let rt1Disposed = 0;
+    let rt2Disposed = 0;
+    const origRt1Dispose = rt1.dispose.bind(rt1);
+    const origRt2Dispose = rt2.dispose.bind(rt2);
+    rt1.dispose = () => {
+      rt1Disposed++;
+      origRt1Dispose();
+    };
+    rt2.dispose = () => {
+      rt2Disposed++;
+      origRt2Dispose();
+    };
+
+    // Eco (0) -> Balanced (2) -> Cinematic (4) -> Eco (0) transitions synchronize & dispose both targets identically
+    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Eco, caps);
+    expect(rt1.samples).toBe(0);
+    expect(rt2.samples).toBe(0);
+    expect(rt1Disposed).toBeGreaterThanOrEqual(1);
+    expect(rt2Disposed).toBe(rt1Disposed);
+
+    const afterEcoDisposed = rt1Disposed;
+    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Balanced, caps);
+    expect(rt1.samples).toBe(2);
+    expect(rt2.samples).toBe(2);
+    expect(rt1Disposed).toBeGreaterThan(afterEcoDisposed);
+    expect(rt2Disposed).toBe(rt1Disposed);
+
+    const afterBalancedDisposed = rt1Disposed;
+    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, caps);
+    expect(rt1.samples).toBe(4);
+    expect(rt2.samples).toBe(4);
+    expect(rt1Disposed).toBeGreaterThan(afterBalancedDisposed);
+    expect(rt2Disposed).toBe(rt1Disposed);
+
+    // Cinematic (4x) -> Eco (0x)
+    const afterCinematicDisposed = rt1Disposed;
+    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Eco, caps);
+    expect(rt1.samples).toBe(0);
+    expect(rt2.samples).toBe(0);
+    expect(rt1Disposed).toBeGreaterThan(afterCinematicDisposed);
+    expect(rt2Disposed).toBe(rt1Disposed);
+
+    // Same-resolution samples change (Cinematic at 2x -> Cinematic at 4x) disposes both targets once via explicit syncTargetsAndPasses check
+    postfx.applyGraphicsConfig({ ...GRAPHICS_PRESETS.Cinematic, msaaSamples: 2 }, caps);
+    const beforeSameResSamplesChange = rt1Disposed;
+    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, caps);
+    expect(rt1.samples).toBe(4);
+    expect(rt2.samples).toBe(4);
+    expect(rt1Disposed).toBe(beforeSameResSamplesChange + 1);
+    expect(rt2Disposed).toBe(beforeSameResSamplesChange + 1);
+
+    // Same-resolution texture.type transition (HalfFloat -> UnsignedByte) disposes both targets once
+    const beforeTypeChangeDisposed = rt1Disposed;
+    const noHdrCaps: GpuCapabilities = { ...caps, supportsHalfFloatColorBuffer: false };
+    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, noHdrCaps);
+    expect(rt1.texture.type).toBe(THREE.UnsignedByteType);
+    expect(rt2.texture.type).toBe(THREE.UnsignedByteType);
+    expect(rt1Disposed).toBe(beforeTypeChangeDisposed + 1);
+    expect(rt2Disposed).toBe(beforeTypeChangeDisposed + 1);
+
+    // Verify 4+ consecutive composer.render() frames under active GTAO (odd number of swap passes) and without GTAO
+    const renderPass = postfx.composer.passes[0];
+    const recordedReadBufferSamples: number[] = [];
+    renderPass.render = (_renderer: any, _writeBuffer: any, readBuffer: THREE.WebGLRenderTarget) => {
+      recordedReadBufferSamples.push(readBuffer.samples);
+    };
+    for (let i = 1; i < postfx.composer.passes.length; i++) {
+      postfx.composer.passes[i].render = () => {};
+    }
+
+    // Active GTAO in Cinematic (targetSamples = 4, needsSwap = true on GTAO, ColorGrade, Output)
+    postfx.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, caps);
+    recordedReadBufferSamples.length = 0;
+    for (let frame = 0; frame < 6; frame++) {
+      postfx.composer.render(0.016);
+    }
+    expect(recordedReadBufferSamples).toEqual([4, 4, 4, 4, 4, 4]);
+
+    // Without GTAO (Balanced with aoMode: 'off', targetSamples = 2)
+    postfx.applyGraphicsConfig({ ...GRAPHICS_PRESETS.Balanced, aoMode: 'off' }, caps);
+    recordedReadBufferSamples.length = 0;
+    for (let frame = 0; frame < 6; frame++) {
+      postfx.composer.render(0.016);
+    }
+    expect(recordedReadBufferSamples).toEqual([2, 2, 2, 2, 2, 2]);
+
+    postfx.dispose();
+  });
 });
+

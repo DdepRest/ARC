@@ -102,7 +102,7 @@ export function createReactorPostFX(
   );
 
   const composer = new EffectComposer(renderer, initialRt);
-  if (composer.renderTarget1) composer.renderTarget1.samples = 0;
+  if (composer.renderTarget1) composer.renderTarget1.samples = initialSamples;
   if (composer.renderTarget2) composer.renderTarget2.samples = initialSamples;
   composer.setPixelRatio(effectiveDpr);
   composer.setSize(currentWidth, currentHeight);
@@ -210,8 +210,8 @@ export function createReactorPostFX(
     const rt1 = composer.renderTarget1;
     const rt2 = composer.renderTarget2;
 
-    if (rt1 && (rt1.samples !== 0 || rt1.texture.type !== targetType)) {
-      rt1.samples = 0;
+    if (rt1 && (rt1.samples !== targetSamples || rt1.texture.type !== targetType)) {
+      rt1.samples = targetSamples;
       rt1.texture.type = targetType;
       rt1.dispose();
     }

@@ -12,6 +12,8 @@ export interface PbrChannelSet {
 export interface ReactorPbrTextureBundle {
   tier: PbrTextureTier;
   anodized: PbrChannelSet;
+  gunmetalRoughness: THREE.CanvasTexture;
+  heatTintedRoughness: THREE.CanvasTexture;
   brushedTitanium: PbrChannelSet;
   carbon: PbrChannelSet;
   ceramic: PbrChannelSet;
@@ -296,10 +298,16 @@ function buildAnodizedSet(
   aniso: number,
   trilinear: boolean,
   hybridMap?: DecodedDataMap | null
-): PbrChannelSet {
+): {
+  set: PbrChannelSet;
+  gunmetalRoughness: THREE.CanvasTexture;
+  heatTintedRoughness: THREE.CanvasTexture;
+} {
   const total = size * size;
   const height = new Float32Array(total);
   const rough = new Float32Array(total);
+  const gunmetalRough = new Float32Array(total);
+  const heatTintedRough = new Float32Array(total);
   const albedo = new Float32Array(total);
   const ao = new Float32Array(total);
 
@@ -333,17 +341,25 @@ function buildAnodizedSet(
       height[idx] = Math.max(0, Math.min(1, h));
       // Aerospace Obsidian Titanium: linear 0.034..0.048 (center 0.0405 — deep black with controlled satin sheen)
       albedo[idx] = Math.max(0.034, Math.min(0.048, 0.0405 + (h - 0.5) * 0.018));
-      // Smooth satin anodized roughness 0.34..0.42 (avg ~0.380) for controlled frontal & bevel sheen
-      rough[idx] = Math.max(0.34, Math.min(0.42, 0.38 + (rMod - 0.5) * 0.08));
+      // Smooth satin anodized roughness clamp 0.30..0.34 (avg ~0.320)
+      rough[idx] = Math.max(0.30, Math.min(0.34, 0.32 + (rMod - 0.5) * 0.04));
+      // Dedicated Dark Gunmetal roughness clamp 0.21..0.28 (avg ~0.245) from same rMod coordinates
+      gunmetalRough[idx] = Math.max(0.21, Math.min(0.28, 0.245 + (rMod - 0.5) * 0.07));
+      // Dedicated Heat-Tinted Alloy roughness clamp 0.27..0.33 (avg ~0.300) from same rMod coordinates
+      heatTintedRough[idx] = Math.max(0.27, Math.min(0.33, 0.300 + (rMod - 0.5) * 0.06));
       ao[idx] = Math.max(0.82, Math.min(1.0, 0.90 + (cavityAo - 0.5) * 0.14));
     }
   }
 
   return {
-    albedo: makeCanvasTexture(scalarToSrgbAlbedoCanvas(albedo, size, 0.95, 0.98, 1.03), THREE.SRGBColorSpace, 2, 2, aniso, trilinear),
-    normal: makeCanvasTexture(heightToNormalCanvas(height, size, 0.78), THREE.NoColorSpace, 2, 2, aniso, trilinear),
-    roughness: makeCanvasTexture(scalarToLinearCanvas(rough, size), THREE.NoColorSpace, 2, 2, aniso, trilinear),
-    ao: makeCanvasTexture(scalarToLinearCanvas(ao, size), THREE.NoColorSpace, 2, 2, aniso, trilinear),
+    set: {
+      albedo: makeCanvasTexture(scalarToSrgbAlbedoCanvas(albedo, size, 0.95, 0.98, 1.03), THREE.SRGBColorSpace, 2, 2, aniso, trilinear),
+      normal: makeCanvasTexture(heightToNormalCanvas(height, size, 0.78), THREE.NoColorSpace, 2, 2, aniso, trilinear),
+      roughness: makeCanvasTexture(scalarToLinearCanvas(rough, size), THREE.NoColorSpace, 2, 2, aniso, trilinear),
+      ao: makeCanvasTexture(scalarToLinearCanvas(ao, size), THREE.NoColorSpace, 2, 2, aniso, trilinear),
+    },
+    gunmetalRoughness: makeCanvasTexture(scalarToLinearCanvas(gunmetalRough, size), THREE.NoColorSpace, 2, 2, aniso, trilinear),
+    heatTintedRoughness: makeCanvasTexture(scalarToLinearCanvas(heatTintedRough, size), THREE.NoColorSpace, 2, 2, aniso, trilinear),
   };
 }
 
@@ -378,8 +394,8 @@ function buildBrushedTitaniumSet(size: number, aniso: number, trilinear: boolean
       height[idx] = Math.max(0, Math.min(1, h));
       // Selective machined titanium: linear 0.125..0.175 (center 0.148)
       albedo[idx] = Math.max(0.125, Math.min(0.175, 0.148 + smoothStreak * 0.036 + longBrush * 0.020 + fineBrush * 0.009));
-      // Crisp satin linear roughness 0.22..0.32 (post-clamp quantized mean ~0.274)
-      rough[idx] = Math.max(0.22, Math.min(0.32, 0.26 - smoothStreak * 0.09 + Math.abs(longBrush) * 0.08));
+      // Crisp satin linear roughness clamp 0.18..0.26 (post-clamp quantized mean ~0.220)
+      rough[idx] = Math.max(0.18, Math.min(0.26, 0.206 - smoothStreak * 0.09 + Math.abs(longBrush) * 0.08));
       ao[idx] = Math.max(0.88, Math.min(1.0, 0.94 + smoothStreak * 0.08));
     }
   }
@@ -444,8 +460,8 @@ function buildCarbonTwillSet(
       height[idx] = h;
       // Deep obsidian carbon composite: linear 0.011..0.021
       albedo[idx] = Math.max(0.011, Math.min(0.021, 0.0108 + h * 0.0056 + warpFactor * 0.0027));
-      // Controlled resin-over-weave roughness: 0.38..0.54 (post-clamp quantized mean ~0.452)
-      rough[idx] = Math.max(0.38, Math.min(0.54, 0.38 + rVal * 0.16));
+      // Matte carbon weave roughness clamp: 0.52..0.64 (post-clamp quantized mean ~0.580)
+      rough[idx] = Math.max(0.52, Math.min(0.64, 0.52 + rVal * 0.133));
       ao[idx] = Math.max(0.74, Math.min(1.0, 0.76 + h * 0.24));
     }
   }
@@ -510,8 +526,8 @@ function buildCopperAlloySet(size: number, aniso: number, trilinear: boolean): P
       height[idx] = Math.max(0, Math.min(1, 0.5 + streak + micro));
       // Smoked dark bronze-copper: scalar 0.20..0.28 * tint (0.78, 0.48, 0.32), luma ~0.128
       albedo[idx] = Math.max(0.20, Math.min(0.28, 0.24 + streak * 0.07 + micro * 0.045));
-      // Smooth contact roughness 0.26..0.36 (post-clamp quantized mean ~0.311)
-      rough[idx] = Math.max(0.26, Math.min(0.36, 0.31 - streak * 0.09 + Math.abs(micro) * 0.14));
+      // Smooth contact roughness clamp 0.21..0.30 (post-clamp quantized mean ~0.255)
+      rough[idx] = Math.max(0.21, Math.min(0.30, 0.254 - streak * 0.09 + Math.abs(micro) * 0.14));
     }
   }
 
@@ -531,6 +547,8 @@ function disposeChannelSet(set: PbrChannelSet): void {
 
 function disposeBundle(bundle: ReactorPbrTextureBundle): void {
   disposeChannelSet(bundle.anodized);
+  try { bundle.gunmetalRoughness.dispose(); } catch {}
+  try { bundle.heatTintedRoughness.dispose(); } catch {}
   disposeChannelSet(bundle.brushedTitanium);
   disposeChannelSet(bundle.carbon);
   disposeChannelSet(bundle.ceramic);
@@ -574,9 +592,12 @@ export class ReactorTextureRegistry {
 
     const anodizedPng = decodedAssetCache.get('anodized') ?? null;
     const carbonPng = decodedAssetCache.get('carbon') ?? null;
+    const anodizedMaps = buildAnodizedSet(256, anisotropy, trilinear, anodizedPng);
     const bundle: ReactorPbrTextureBundle = {
       tier: 256,
-      anodized: buildAnodizedSet(256, anisotropy, trilinear, anodizedPng),
+      anodized: anodizedMaps.set,
+      gunmetalRoughness: anodizedMaps.gunmetalRoughness,
+      heatTintedRoughness: anodizedMaps.heatTintedRoughness,
       brushedTitanium: buildBrushedTitaniumSet(256, anisotropy, trilinear),
       carbon: buildCarbonTwillSet(256, anisotropy, trilinear, carbonPng),
       ceramic: buildDarkCeramicSet(256, anisotropy, trilinear),
@@ -620,7 +641,12 @@ export class ReactorTextureRegistry {
           hybridAssetsUsed: Boolean(anodizedPng || carbonPng),
         };
         const steps: Array<() => void> = [
-          () => { partial.anodized = buildAnodizedSet(tier, anisotropy, trilinear, anodizedPng); },
+          () => {
+            const anodizedMaps = buildAnodizedSet(tier, anisotropy, trilinear, anodizedPng);
+            partial.anodized = anodizedMaps.set;
+            partial.gunmetalRoughness = anodizedMaps.gunmetalRoughness;
+            partial.heatTintedRoughness = anodizedMaps.heatTintedRoughness;
+          },
           () => { partial.brushedTitanium = buildBrushedTitaniumSet(tier, anisotropy, trilinear); },
           () => { partial.carbon = buildCarbonTwillSet(secondarySize, anisotropy, trilinear, carbonPng); },
           () => { partial.ceramic = buildDarkCeramicSet(secondarySize, anisotropy, trilinear); },
@@ -631,6 +657,8 @@ export class ReactorTextureRegistry {
         const runNext = () => {
           if (this.disposed || token !== this.generationToken) {
             if (partial.anodized) disposeChannelSet(partial.anodized);
+            try { partial.gunmetalRoughness?.dispose(); } catch {}
+            try { partial.heatTintedRoughness?.dispose(); } catch {}
             if (partial.brushedTitanium) disposeChannelSet(partial.brushedTitanium);
             if (partial.carbon) disposeChannelSet(partial.carbon);
             if (partial.ceramic) disposeChannelSet(partial.ceramic);
@@ -668,6 +696,13 @@ export class ReactorTextureRegistry {
           }
         }
       }
+      for (const extraTex of [bundle.gunmetalRoughness, bundle.heatTintedRoughness]) {
+        if (extraTex) {
+          extraTex.anisotropy = anisotropy;
+          extraTex.minFilter = minFilter;
+          extraTex.needsUpdate = true;
+        }
+      }
     });
   }
 
@@ -691,6 +726,9 @@ export class ReactorTextureRegistry {
   public isOwnedTexture(tex: THREE.Texture | null | undefined): boolean {
     if (!tex) return false;
     for (const bundle of this.cache.values()) {
+      if (tex === bundle.gunmetalRoughness || tex === bundle.heatTintedRoughness) {
+        return true;
+      }
       const sets = [bundle.anodized, bundle.brushedTitanium, bundle.carbon, bundle.ceramic, bundle.copper];
       for (const s of sets) {
         if (tex === s.albedo || tex === s.normal || tex === s.roughness || tex === s.ao) {

@@ -32,7 +32,7 @@ export const STUDIO_LIGHT_PRESETS = {
   key: {
     color: 0xfdfaf5,
     position: [-11.5, 13.5, 16.5] as const,
-    intensity: { eco: 1.92, standard: 2.22, shadowed: 2.38 },
+    intensity: { eco: 2.08, standard: 2.42, shadowed: 2.58 },
   },
   fill: {
     color: 0xd8dde6,
@@ -42,7 +42,7 @@ export const STUDIO_LIGHT_PRESETS = {
   topSpot: {
     color: 0xf4f6fa,
     position: [1.4, 16.5, 10.8] as const,
-    intensity: { eco: 0.56, standard: 0.82, shadowed: 0.90 },
+    intensity: { eco: 0.64, standard: 0.94, shadowed: 1.04 },
   },
 } as const;
 

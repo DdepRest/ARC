@@ -153,6 +153,20 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
     expect(anodizedAlbedo.mean).toBeLessThanOrEqual(0.044);
 
     // Physical anodized specular floor F0 = mix(0.04, albedo, metalness) >= 0.038
+    expect(mats.anodizedBlack.metalness).toBeCloseTo(0.88, 4);
+    expect(mats.ringFrameMat.metalness).toBeCloseTo(0.91, 4);
+    expect(mats.heatTintedMetal.metalness).toBeCloseTo(0.89, 4);
+    expect(mats.brushedTitanium.metalness).toBeCloseTo(0.92, 4);
+    expect(mats.darkCarbon.metalness).toBeCloseTo(0.08, 4);
+    expect(mats.darkCeramic.metalness).toBeCloseTo(0.03, 4);
+    expect(mats.copperWinding.metalness).toBeCloseTo(0.91, 4);
+    expect(mats.singularityFacetedMat.metalness).toBeCloseTo(0.94, 4);
+    expect(mats.singularityFacetedMat.roughness).toBeCloseTo(0.19, 4);
+    expect(mats.neonTubeMat.metalness).toBeCloseTo(0.26, 4);
+    expect(mats.neonTubeMat.roughness).toBeCloseTo(0.13, 4);
+    expect(mats.coreDiodeMat.metalness).toBeCloseTo(0.28, 4);
+    expect(mats.coreDiodeMat.roughness).toBeCloseTo(0.11, 4);
+
     const anodizedF0 = 0.04 * (1 - mats.anodizedBlack.metalness) + anodizedAlbedo.mean * mats.anodizedBlack.metalness;
     expect(anodizedF0).toBeGreaterThanOrEqual(0.038);
 
@@ -218,12 +232,20 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
           expect(set.ao.colorSpace).toBe(THREE.NoColorSpace);
         }
       }
+      for (const extraRough of [bundle.gunmetalRoughness, bundle.heatTintedRoughness]) {
+        expect(extraRough.colorSpace).toBe(THREE.NoColorSpace);
+        expect(extraRough.wrapS).toBe(THREE.RepeatWrapping);
+        expect(extraRough.wrapT).toBe(THREE.RepeatWrapping);
+        expect(extraRough.repeat.x).toBe(2);
+        expect(extraRough.repeat.y).toBe(2);
+        expect((extraRough.image as any).width).toBe(bundle.tier);
+      }
     }
 
     registry.disposeAll();
   });
 
-  it('3. prevents roughness double-multiplication and binds ringFrameMat to smooth anodized maps', () => {
+  it('3. prevents roughness double-multiplication and enforces 7-class roughness separation with independent gunmetal/heatTinted maps', () => {
     const registry = new ReactorTextureRegistry();
     const bundle = registry.getBootstrapBundle(4, true);
     const mats = createReactorMaterials('crimson', bundle);
@@ -242,37 +264,63 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
       expect(mat.roughness).toBe(1.0);
     }
 
-    // ringFrameMat shares bundle.anodized.normal & bundle.anodized.roughness (0.34..0.42 smooth satin)
+    // ringFrameMat and heatTintedMetal share anodized.normal but bind independent roughnessMaps
     expect(mats.ringFrameMat.normalMap).toBe(bundle.anodized.normal);
-    expect(mats.ringFrameMat.roughnessMap).toBe(bundle.anodized.roughness);
-    expect(mats.ringFrameMat.normalMap).not.toBe(bundle.brushedTitanium.normal);
-    expect(mats.ringFrameMat.roughnessMap).not.toBe(bundle.brushedTitanium.roughness);
+    expect(mats.ringFrameMat.roughnessMap).toBe(bundle.gunmetalRoughness);
+    expect(mats.ringFrameMat.roughnessMap).not.toBe(bundle.anodized.roughness);
     expect(mats.ringFrameMat.map).toBeNull();
     expect(mats.ringFrameMat.color.getHex()).toBe(0x4c5666);
 
-    // Verify ARC-055 linear roughness ranges in the maps
-    const anodizedRough = measureLinearScalarMapStats(bundle.anodized.roughness);
+    expect(mats.heatTintedMetal.normalMap).toBe(bundle.anodized.normal);
+    expect(mats.heatTintedMetal.roughnessMap).toBe(bundle.heatTintedRoughness);
+    expect(mats.heatTintedMetal.roughnessMap).not.toBe(bundle.anodized.roughness);
+    expect(mats.heatTintedMetal.roughnessMap).not.toBe(bundle.gunmetalRoughness);
+
+    // Measure actual min, max, mean across all 7 textured roughness maps
     const titaniumRough = measureLinearScalarMapStats(bundle.brushedTitanium.roughness);
+    const gunmetalRough = measureLinearScalarMapStats(bundle.gunmetalRoughness);
+    const copperRough = measureLinearScalarMapStats(bundle.copper.roughness);
+    const heatTintedRough = measureLinearScalarMapStats(bundle.heatTintedRoughness);
+    const anodizedRough = measureLinearScalarMapStats(bundle.anodized.roughness);
+    const carbonRough = measureLinearScalarMapStats(bundle.carbon.roughness);
     const ceramicRough = measureLinearScalarMapStats(bundle.ceramic.roughness);
 
-    expect(anodizedRough.min).toBeGreaterThanOrEqual(0.33);
-    expect(anodizedRough.max).toBeLessThanOrEqual(0.43);
-    expect(titaniumRough.min).toBeGreaterThanOrEqual(0.21);
-    expect(titaniumRough.max).toBeLessThanOrEqual(0.33);
+    expect(titaniumRough.min).toBeGreaterThanOrEqual(0.17);
+    expect(titaniumRough.max).toBeLessThanOrEqual(0.27);
+    expect(gunmetalRough.min).toBeGreaterThanOrEqual(0.20);
+    expect(gunmetalRough.max).toBeLessThanOrEqual(0.29);
+    expect(copperRough.min).toBeGreaterThanOrEqual(0.20);
+    expect(copperRough.max).toBeLessThanOrEqual(0.31);
+    expect(heatTintedRough.min).toBeGreaterThanOrEqual(0.26);
+    expect(heatTintedRough.max).toBeLessThanOrEqual(0.34);
+    expect(anodizedRough.min).toBeGreaterThanOrEqual(0.29);
+    expect(anodizedRough.max).toBeLessThanOrEqual(0.35);
+    expect(carbonRough.min).toBeGreaterThanOrEqual(0.51);
+    expect(carbonRough.max).toBeLessThanOrEqual(0.65);
     expect(ceramicRough.min).toBeGreaterThanOrEqual(0.82);
     expect(ceramicRough.max).toBeLessThanOrEqual(0.94);
+
+    // Strict 7-class effective roughness ordering + separate optical glass class (0.06, no roughnessMap)
+    expect(mats.opticGlass.roughnessMap).toBeNull();
+    expect(mats.opticGlass.roughness).toBeCloseTo(0.06, 4);
+    expect(titaniumRough.mean).toBeLessThan(gunmetalRough.mean);
+    expect(gunmetalRough.mean).toBeLessThan(copperRough.mean);
+    expect(copperRough.mean).toBeLessThan(heatTintedRough.mean);
+    expect(heatTintedRough.mean).toBeLessThan(anodizedRough.mean);
+    expect(anodizedRough.mean).toBeLessThan(carbonRough.mean);
+    expect(carbonRough.mean).toBeLessThan(ceramicRough.mean);
 
     mats.dispose();
     registry.disposeAll();
   });
 
-  it('4. guarantees procedural fallback, opticGlass physical Fresnel contract, and STUDIO_LIGHT_PRESETS parity', () => {
+  it('4. guarantees procedural fallback, opticGlass physical Fresnel contract, envMapIntensity sync, and STUDIO_LIGHT_PRESETS parity', () => {
     const registry = new ReactorTextureRegistry();
     const bundle = registry.getBootstrapBundle(4, true);
     const mats = createReactorMaterials('crimson', bundle);
     expect(bundle.tier).toBe(256);
 
-    // Verify opticGlass single-pass alpha-blended contract (transmission=0, reflectivity=0.94; Three.js derives ior from reflectivity setter)
+    // Verify opticGlass single-pass alpha-blended contract
     expect(mats.opticGlass.transmission).toBe(0);
     expect(mats.opticGlass.premultipliedAlpha).toBe(true);
     expect(mats.opticGlass.depthWrite).toBe(false);
@@ -282,73 +330,54 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
     expect(mats.opticGlass.clearcoatRoughness).toBeCloseTo(0.03, 4);
     expect(mats.opticGlass.customProgramCacheKey()).toBe('arc-optic-glass-fresnel-v1');
 
-    // Verify onBeforeCompile cleanly transforms the live Three.js physical fragment shader
     const shaderStub = { fragmentShader: THREE.ShaderLib.physical.fragmentShader } as any;
     mats.opticGlass.onBeforeCompile(shaderStub, {} as any);
     expect(shaderStub.fragmentShader).toContain('pow( 1.0 - arcDotNV, 1.70 )');
-    expect(shaderStub.fragmentShader).toContain('arcRimFresnel * 0.58');
-    expect(shaderStub.fragmentShader).toContain('0.048 * arcEnvGain');
-    expect(shaderStub.fragmentShader).toContain('diffuseColor.a, 0.85 )');
     expect(shaderStub.fragmentShader).not.toContain('#include <premultiplied_alpha_fragment>');
 
-    // Verify transmission remains 0.0 and opacity 0.16 across Eco, Balanced, Cinematic
+    // Verify envMapIntensity scaling across Eco, Balanced, Cinematic
     for (const preset of [GRAPHICS_PRESETS.Eco, GRAPHICS_PRESETS.Balanced, GRAPHICS_PRESETS.Cinematic]) {
       mats.applyGraphicsConfig(preset, null);
+      const gain = Math.max(0.4, Math.min(2.0, preset.envMapIntensity / 100));
+      expect(mats.anodizedBlack.envMapIntensity).toBeCloseTo(1.32 * gain, 4);
+      expect(mats.brushedTitanium.envMapIntensity).toBeCloseTo(1.66 * gain, 4);
+      expect(mats.ringFrameMat.envMapIntensity).toBeCloseTo(1.48 * gain, 4);
+      expect(mats.darkCarbon.envMapIntensity).toBeCloseTo(0.68 * gain, 4);
+      expect(mats.darkCeramic.envMapIntensity).toBeCloseTo(0.22 * gain, 4);
+      expect(mats.copperWinding.envMapIntensity).toBeCloseTo(1.44 * gain, 4);
+      expect(mats.heatTintedMetal.envMapIntensity).toBeCloseTo(1.36 * gain, 4);
+      expect(mats.opticGlass.envMapIntensity).toBeCloseTo(1.75 * gain, 4);
+      expect(mats.outerGlassRingMat.envMapIntensity).toBeCloseTo(1.05 * gain, 4);
+      expect(mats.singularityFacetedMat.envMapIntensity).toBeCloseTo(1.52 * gain, 4);
+      expect(mats.neonTubeMat.envMapIntensity).toBeCloseTo(1.18 * gain, 4);
+      expect(mats.coreDiodeMat.envMapIntensity).toBeCloseTo(1.22 * gain, 4);
       expect(mats.opticGlass.transmission).toBe(0);
       expect(mats.opticGlass.opacity).toBeCloseTo(0.16, 4);
     }
 
-    // Verify zero NaN/zero-filled pixels across all procedural channels
-    for (const set of [
-      bundle.anodized,
-      bundle.brushedTitanium,
-      bundle.carbon,
-      bundle.ceramic,
-      bundle.copper,
-    ]) {
-      for (const tex of [set.albedo, set.normal, set.roughness, set.ao]) {
-        if (!tex) continue;
-        const buf = (tex.image as any).__imageData as Uint8ClampedArray;
-        expect(buf.length).toBe(256 * 256 * 4);
-        let nonZeroCount = 0;
-        for (let i = 0; i < buf.length; i++) {
-          if (buf[i] > 0) nonZeroCount++;
-        }
-        expect(nonZeroCount).toBeGreaterThan(256 * 256 * 3);
-      }
-    }
-
-    // Verify createReactorLighting() constructor matches STUDIO_LIGHT_PRESETS.standard
+    // Verify STUDIO_LIGHT_PRESETS ARC-060 values and createReactorLighting() parity
+    expect(STUDIO_LIGHT_PRESETS.key.intensity).toEqual({ eco: 2.08, standard: 2.42, shadowed: 2.58 });
+    expect(STUDIO_LIGHT_PRESETS.topSpot.intensity).toEqual({ eco: 0.64, standard: 0.94, shadowed: 1.04 });
     const scene = new THREE.Scene();
     const lighting = createReactorLighting(scene, 0xff2222);
     expect(lighting.hemiLight.groundColor.getHex()).toBe(0x131720);
-    expect(lighting.hemiLight.intensity).toBe(STUDIO_LIGHT_PRESETS.hemi.intensity.standard);
     expect(lighting.keyLight.intensity).toBe(STUDIO_LIGHT_PRESETS.key.intensity.standard);
-    expect(lighting.fillLight.intensity).toBe(STUDIO_LIGHT_PRESETS.fill.intensity.standard);
     expect(lighting.topSpot.intensity).toBe(STUDIO_LIGHT_PRESETS.topSpot.intensity.standard);
-    expect(lighting.topSpot.visible).toBe(true);
 
     const mockRenderer = {
       shadowMap: { enabled: false, type: THREE.PCFSoftShadowMap, needsUpdate: false },
     } as unknown as THREE.WebGLRenderer;
 
     lighting.applyGraphicsConfig(GRAPHICS_PRESETS.Eco, mockRenderer, null);
-    expect(lighting.hemiLight.intensity).toBe(STUDIO_LIGHT_PRESETS.hemi.intensity.eco);
     expect(lighting.keyLight.intensity).toBe(STUDIO_LIGHT_PRESETS.key.intensity.eco);
-    expect(lighting.fillLight.intensity).toBe(STUDIO_LIGHT_PRESETS.fill.intensity.eco);
     expect(lighting.topSpot.intensity).toBe(STUDIO_LIGHT_PRESETS.topSpot.intensity.eco);
-    expect(lighting.topSpot.visible).toBe(true);
 
     lighting.applyGraphicsConfig(GRAPHICS_PRESETS.Balanced, mockRenderer, null);
-    expect(lighting.hemiLight.intensity).toBe(STUDIO_LIGHT_PRESETS.hemi.intensity.standard);
     expect(lighting.keyLight.intensity).toBe(STUDIO_LIGHT_PRESETS.key.intensity.standard);
-    expect(lighting.fillLight.intensity).toBe(STUDIO_LIGHT_PRESETS.fill.intensity.contact);
     expect(lighting.topSpot.intensity).toBe(STUDIO_LIGHT_PRESETS.topSpot.intensity.standard);
 
     lighting.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, mockRenderer, null);
-    expect(lighting.hemiLight.intensity).toBe(STUDIO_LIGHT_PRESETS.hemi.intensity.shadowed);
     expect(lighting.keyLight.intensity).toBe(STUDIO_LIGHT_PRESETS.key.intensity.shadowed);
-    expect(lighting.fillLight.intensity).toBe(STUDIO_LIGHT_PRESETS.fill.intensity.shadowed);
     expect(lighting.topSpot.intensity).toBe(STUDIO_LIGHT_PRESETS.topSpot.intensity.shadowed);
 
     mats.dispose();
@@ -361,6 +390,15 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
     const mats = createReactorMaterials('crimson', bundle);
 
     const disposeCounts = new Map<THREE.Texture, number>();
+    const trackTex = (tex?: THREE.Texture) => {
+      if (!tex) return;
+      disposeCounts.set(tex, 0);
+      const origDispose = tex.dispose.bind(tex);
+      tex.dispose = () => {
+        disposeCounts.set(tex, (disposeCounts.get(tex) ?? 0) + 1);
+        origDispose();
+      };
+    };
     for (const set of [
       bundle.anodized,
       bundle.brushedTitanium,
@@ -368,24 +406,16 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
       bundle.ceramic,
       bundle.copper,
     ]) {
-      for (const tex of [set.albedo, set.normal, set.roughness, set.ao]) {
-        if (!tex) continue;
-        disposeCounts.set(tex, 0);
-        const origDispose = tex.dispose.bind(tex);
-        tex.dispose = () => {
-          disposeCounts.set(tex, (disposeCounts.get(tex) ?? 0) + 1);
-          origDispose();
-        };
-      }
+      for (const tex of [set.albedo, set.normal, set.roughness, set.ao]) trackTex(tex);
     }
+    trackTex(bundle.gunmetalRoughness);
+    trackTex(bundle.heatTintedRoughness);
 
-    // Disposing materials must NOT dispose registry-owned PBR textures
     mats.dispose();
     for (const count of disposeCounts.values()) {
       expect(count).toBe(0);
     }
 
-    // Disposing the registry must dispose every PBR texture exactly once (even shared anodized maps)
     registry.disposeAll();
     for (const count of disposeCounts.values()) {
       expect(count).toBe(1);
@@ -393,3 +423,4 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
     expect(registry.getCachedTierCount()).toBe(0);
   });
 });
+

@@ -37,10 +37,10 @@ export function buildStudioSoftboxScene(quality: GraphicsPmremQuality): THREE.Sc
   };
 
   // 1. Overhead grazing architectural strip (sculpts upper bridge & bevels without washing flat +Z faces)
-  addPanel(13, 4.6, 0xf8f9fb, 1.55, [-2.8, 11.8, 6.4]);
+  addPanel(13, 4.6, 0xf8f9fb, 1.82, [-2.8, 11.8, 6.4]);
 
   // 2. Left grazing studio strip (reveals 210° diagonal armor planes & chamfers)
-  addPanel(4.4, 12.5, 0xe0e4ec, 1.28, [-12.8, -2.8, 7.0]);
+  addPanel(4.4, 12.5, 0xe0e4ec, 1.46, [-12.8, -2.8, 7.0]);
 
   // 3. Right grazing studio strip (reveals 330° diagonal armor planes & dark copper contacts)
   addPanel(4.2, 11.5, 0xebe6e0, 1.14, [12.8, -2.8, 6.6]);
@@ -49,7 +49,7 @@ export function buildStudioSoftboxScene(quality: GraphicsPmremQuality): THREE.Sc
   addPanel(13, 4.5, 0x4c525e, 0.72, [0, -12.0, 5.5]);
 
   // 5a. Asymmetric upper-left frontal softbox (creates satin gradient across +Z obsidian armor)
-  addPanel(7.6, 3.8, 0xdbe1ea, 0.62, [-5.2, 4.4, 17.2]);
+  addPanel(7.6, 3.8, 0xdbe1ea, 0.84, [-5.2, 4.4, 17.2]);
 
   // 5b. Restrained lower-right frontal fill counter-ribbon (preserves deep asymmetric falloff)
   addPanel(5.4, 2.0, 0xdad6d0, 0.26, [7.2, -6.2, 15.8]);
@@ -60,11 +60,9 @@ export function buildStudioSoftboxScene(quality: GraphicsPmremQuality): THREE.Sc
 
     // 7. Back-left rim bar separating obsidian outer silhouette from deep black space
     addPanel(2.3, 11, 0xe2e6ee, isHigh ? 1.72 : 1.18, [-10.5, -2.5, -9.0]);
-  }
 
-  if (isHigh) {
-    // 8. High-tier precision razor specular strip overhead for sharp obsidian chamfer glints
-    addPanel(14.5, 0.65, 0xffffff, 2.00, [0, 13.2, 2.2]);
+    // 8. Overhead precision razor specular strip for sharp chamfer glints in Balanced & Cinematic
+    addPanel(14.5, 0.65, 0xffffff, isHigh ? 2.15 : 1.85, [0, 13.2, 2.2]);
   }
 
   return envScene;
