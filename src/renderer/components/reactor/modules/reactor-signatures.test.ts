@@ -28,6 +28,14 @@ describe('Reactor State Signatures (ARC-066)', () => {
     expect(STATE_SIGNATURES.error.turbineRPM).toBeLessThan(STATE_SIGNATURES.alert.turbineRPM);
     expect(STATE_SIGNATURES.error.pulseRate).toBeLessThan(STATE_SIGNATURES.alert.pulseRate);
 
+    // ERROR dustDriftVector must preserve original coordinates
+    expect(STATE_SIGNATURES.error.dustDriftVector).toEqual({
+      x: 0.08,
+      y: -0.05,
+      z: 0.0,
+      pullTowardsCenter: false,
+    });
+
     // Listening must flow inward (-1) and pull dust towards center
     expect(STATE_SIGNATURES.listening.runnerDirection).toBe(-1);
     expect(STATE_SIGNATURES.listening.dustDriftVector.pullTowardsCenter).toBe(true);
@@ -36,9 +44,10 @@ describe('Reactor State Signatures (ARC-066)', () => {
     expect(STATE_SIGNATURES.processing.turbineRPM).toBe(3.0);
     expect(STATE_SIGNATURES.processing.pulsePattern).toBe('irregular');
 
-    // Speaking must have audio reactive pattern and outward flow
+    // Speaking must have audio reactive pattern, outward flow, and 1.85 particle focus
     expect(STATE_SIGNATURES.speaking.runnerDirection).toBe(1);
     expect(STATE_SIGNATURES.speaking.pulsePattern).toBe('audio_reactive');
+    expect(STATE_SIGNATURES.speaking.zoneFocus.particles).toBe(1.85);
   });
 
   it('should resolve signature correctly for all states and processing aliases without mapping error to alert', () => {
@@ -85,7 +94,7 @@ describe('Reactor State Signatures (ARC-066)', () => {
     }
   });
 
-  it('should verify pairwise vectors are distinct by >= 2x on >= 2 channels across core states including alert and error', () => {
+  it('should verify pairwise vectors are distinct by >= 2.0 on >= 2 channels across core states including alert and error', () => {
     const coreStates = ['idle', 'listening', 'processing', 'speaking', 'alert', 'error'] as const;
 
     for (let i = 0; i < coreStates.length; i++) {
@@ -112,35 +121,54 @@ describe('Reactor State Signatures (ARC-066)', () => {
         const twoXDiffChannels = scalarPairs.filter(([v1, v2]) => {
           const min = Math.min(v1, v2);
           const max = Math.max(v1, v2);
-          return min > 0 ? max / min >= 1.99 : max >= 0.5;
+          return min > 0 ? max / min >= 2.0 : max >= 0.5;
         });
 
         expect(
           twoXDiffChannels.length,
-          `Pair (${coreStates[i]}, ${coreStates[j]}) failed >= 2x distinction on >= 2 channels`
+          `Pair (${coreStates[i]}, ${coreStates[j]}) failed >= 2.0 distinction on >= 2 channels`
         ).toBeGreaterThanOrEqual(2);
       }
     }
   });
 
-  it('should evaluate conduit-runner precedence with ERROR localized near ports and ALERT maintaining full circulation', () => {
-    let maxErrorU = 0;
-    let minErrorU = 1;
-    let maxAlertU = 0;
+  it('should evaluate conduit-runner precedence with ERROR localized in [0.04, 0.22] normally and [0.08, 0.12] under reduced motion, while ALERT maintains full circulation', () => {
+    let maxErrorNormalU = 0;
+    let minErrorNormalU = 1;
+    let maxErrorReducedU = 0;
+    let minErrorReducedU = 1;
+    let maxAlertNormalU = 0;
+    let maxAlertReducedU = 0;
     let maxProcessingU = 0;
 
     for (let step = 0; step < 120; step++) {
       const t = step * 0.05;
-      const uErr = computeConduitRunnerProgress(
-        'error',
-        STATE_SIGNATURES.error.pulsePattern,
-        STATE_SIGNATURES.error.runnerSpeed,
-        t,
-        0,
-        0.0,
-        false
-      );
-      const uAlert = computeConduitRunnerProgress(
+      for (const idx of [0, 1, 2]) {
+        const uErrNorm = computeConduitRunnerProgress(
+          'error',
+          STATE_SIGNATURES.error.pulsePattern,
+          STATE_SIGNATURES.error.runnerSpeed,
+          t,
+          idx,
+          0.0,
+          false
+        );
+        const uErrRed = computeConduitRunnerProgress(
+          'error',
+          STATE_SIGNATURES.error.pulsePattern,
+          STATE_SIGNATURES.error.runnerSpeed,
+          t,
+          idx,
+          0.0,
+          true
+        );
+        maxErrorNormalU = Math.max(maxErrorNormalU, uErrNorm);
+        minErrorNormalU = Math.min(minErrorNormalU, uErrNorm);
+        maxErrorReducedU = Math.max(maxErrorReducedU, uErrRed);
+        minErrorReducedU = Math.min(minErrorReducedU, uErrRed);
+      }
+
+      const uAlertNorm = computeConduitRunnerProgress(
         'alert',
         STATE_SIGNATURES.alert.pulsePattern,
         STATE_SIGNATURES.alert.runnerSpeed,
@@ -148,6 +176,15 @@ describe('Reactor State Signatures (ARC-066)', () => {
         0,
         0.0,
         false
+      );
+      const uAlertRed = computeConduitRunnerProgress(
+        'alert',
+        STATE_SIGNATURES.alert.pulsePattern,
+        STATE_SIGNATURES.alert.runnerSpeed,
+        t,
+        0,
+        0.0,
+        true
       );
       const uProc = computeConduitRunnerProgress(
         'processing',
@@ -159,20 +196,30 @@ describe('Reactor State Signatures (ARC-066)', () => {
         false
       );
 
-      maxErrorU = Math.max(maxErrorU, uErr);
-      minErrorU = Math.min(minErrorU, uErr);
-      maxAlertU = Math.max(maxAlertU, uAlert);
+      maxAlertNormalU = Math.max(maxAlertNormalU, uAlertNorm);
+      maxAlertReducedU = Math.max(maxAlertReducedU, uAlertRed);
       maxProcessingU = Math.max(maxProcessingU, uProc);
     }
 
-    // ERROR stays strictly localized near central ports (< 0.25) and never reaches 0.95 outer-ring discharge
-    expect(minErrorU).toBeGreaterThanOrEqual(0.04);
-    expect(maxErrorU).toBeLessThanOrEqual(0.24);
-    expect(maxErrorU).toBeLessThan(0.95);
+    // Normal-motion ERROR stays within [0.04, 0.22] and never reaches 0.95
+    expect(minErrorNormalU).toBeGreaterThanOrEqual(0.04);
+    expect(maxErrorNormalU).toBeLessThanOrEqual(0.22);
+    expect(maxErrorNormalU).toBeLessThan(0.95);
 
-    // ALERT and PROCESSING traverse full conduit length and cross outer-ring injection threshold (>= 0.95)
-    expect(maxAlertU).toBeGreaterThanOrEqual(0.95);
+    // Reduced-motion ERROR stays within [0.08, 0.12] and never reaches 0.95
+    expect(minErrorReducedU).toBeGreaterThanOrEqual(0.08);
+    expect(maxErrorReducedU).toBeLessThanOrEqual(0.12);
+    expect(maxErrorReducedU).toBeLessThan(0.95);
+
+    // ALERT (both normal and reduced motion) and PROCESSING traverse full conduit length and cross >= 0.95
+    expect(maxAlertNormalU).toBeGreaterThanOrEqual(0.95);
+    expect(maxAlertReducedU).toBeGreaterThanOrEqual(0.95);
     expect(maxProcessingU).toBeGreaterThanOrEqual(0.95);
+
+    // Reduced-motion ALERT removes sinusoidal phase modulation compared to normal-motion ALERT
+    const uAlertNormSample = computeConduitRunnerProgress('alert', 'irregular', 0.45, 0.35, 0, 0, false);
+    const uAlertRedSample = computeConduitRunnerProgress('alert', 'irregular', 0.45, 0.35, 0, 0, true);
+    expect(uAlertNormSample).not.toBeCloseTo(uAlertRedSample, 4);
 
     // LISTENING moves inward (u decreases as time advances within a cycle)
     const uListen0 = computeConduitRunnerProgress('listening', 'regular', 0.85, 0.1, 0, 0, false);
@@ -194,7 +241,6 @@ describe('Reactor State Signatures (ARC-066)', () => {
   });
 
   it('regression: ERROR and ALERT immediately use their own trajectories upon transitioning from LISTENING while runnerDirection is negative', () => {
-    // Simulate first frame of transition from LISTENING to ERROR (dt = 0.005s, runnerDirection still < 0)
     const midLerpToError = {
       ...STATE_SIGNATURES.listening,
       dustDriftVector: { ...STATE_SIGNATURES.listening.dustDriftVector },
@@ -214,11 +260,11 @@ describe('Reactor State Signatures (ARC-066)', () => {
         0,
         false
       );
-      expect(uErrorFromListening).toBeLessThanOrEqual(0.24);
+      expect(uErrorFromListening).toBeGreaterThanOrEqual(0.04);
+      expect(uErrorFromListening).toBeLessThanOrEqual(0.22);
       expect(uErrorFromListening).toBeLessThan(0.95);
     }
 
-    // Simulate first frame of transition from LISTENING to ALERT (dt = 0.005s, runnerDirection still < 0)
     const midLerpToAlert = {
       ...STATE_SIGNATURES.listening,
       dustDriftVector: { ...STATE_SIGNATURES.listening.dustDriftVector },
@@ -245,11 +291,10 @@ describe('Reactor State Signatures (ARC-066)', () => {
       0,
       true
     );
-    // Outward progression (u increases with time), not LISTENING inward flow
     expect(uAlertT1).toBeGreaterThan(uAlertT0);
   });
 
-  it('should provide deterministic alarm modulation and respect prefers-reduced-motion across all 4 modulation helpers', () => {
+  it('should provide deterministic alarm modulation across all 5 pure functions and respect prefers-reduced-motion including trench zone', () => {
     const t = 3.456;
 
     // 1. Overload pulse injection: deterministic & subdued under reduced motion
@@ -262,15 +307,22 @@ describe('Reactor State Signatures (ARC-066)', () => {
     expect(computeOverloadPulseInjection('alert', t, true)).toBeLessThanOrEqual(0.16);
     expect(computeOverloadPulseInjection('error', t, true)).toBeLessThanOrEqual(0.11);
 
-    // 2. Alarm zone modulation: deterministic, phase-separated per zone, and subdued under reduced motion
+    // 2. Alarm zone modulation: deterministic, phase-separated for lattice, trench, and rings, and subdued under reduced motion
     const zLat1 = computeAlarmZoneModulation('alert', t, 3.2, 'lattice', false);
     const zLat2 = computeAlarmZoneModulation('alert', t, 3.2, 'lattice', false);
+    const zTrench1 = computeAlarmZoneModulation('alert', t, 3.2, 'trench', false);
+    const zTrench2 = computeAlarmZoneModulation('alert', t, 3.2, 'trench', false);
     const zRing = computeAlarmZoneModulation('alert', t, 3.2, 'rings', false);
-    const zErr = computeAlarmZoneModulation('error', t, 1.4, 'lattice', false);
+    const zErrTrench = computeAlarmZoneModulation('error', t, 1.4, 'trench', false);
+    const zErrTrenchReduced = computeAlarmZoneModulation('error', t, 1.4, 'trench', true);
     expect(zLat1).toBe(zLat2);
-    expect(zLat1).not.toBe(zRing);
-    expect(zLat1).not.toBe(zErr);
-    expect(computeAlarmZoneModulation('idle', t, 0.1, 'lattice', false)).toBe(1.0);
+    expect(zTrench1).toBe(zTrench2);
+    expect(zLat1).not.toBe(zTrench1);
+    expect(zTrench1).not.toBe(zRing);
+    expect(zTrench1).not.toBe(zErrTrench);
+    expect(zErrTrenchReduced).toBeGreaterThanOrEqual(0.68);
+    expect(zErrTrenchReduced).toBeLessThanOrEqual(0.80);
+    expect(computeAlarmZoneModulation('idle', t, 0.1, 'trench', false)).toBe(1.0);
 
     // 3. Deterministic core jitter: repeatable per axis and zero under reduced motion
     const jx1 = computeDeterministicCoreJitterOffset(t, 0.75, 'x', false);
@@ -291,5 +343,13 @@ describe('Reactor State Signatures (ARC-066)', () => {
     expect(bErr1).not.toBe(bProc);
     expect(Math.abs(computeCorePatternBoost('error', 'irregular', 1.4, t, 0, 0, 0, true))).toBeLessThanOrEqual(0.19);
     expect(Math.abs(computeCorePatternBoost('alert', 'irregular', 3.2, t, 0, 0, 0, true))).toBeLessThanOrEqual(0.23);
+
+    // 5. Conduit runner progress: deterministic repeatability in both normal and reduced motion
+    const cNorm1 = computeConduitRunnerProgress('error', 'irregular', 0.08, t, 1, 0, false);
+    const cNorm2 = computeConduitRunnerProgress('error', 'irregular', 0.08, t, 1, 0, false);
+    const cRed1 = computeConduitRunnerProgress('error', 'irregular', 0.08, t, 1, 0, true);
+    const cRed2 = computeConduitRunnerProgress('error', 'irregular', 0.08, t, 1, 0, true);
+    expect(cNorm1).toBe(cNorm2);
+    expect(cRed1).toBe(cRed2);
   });
 });

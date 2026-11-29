@@ -82,7 +82,7 @@ export const STATE_SIGNATURES: Record<string, ReactorSignatureVector> = {
   },
   speaking: {
     glowIntensity: 1.0,
-    zoneFocus: { core: 0.9, lattice: 0.15, trench: 0.8, rings: 1.0, particles: 1.8 },
+    zoneFocus: { core: 0.9, lattice: 0.15, trench: 0.8, rings: 1.0, particles: 1.85 },
     runnerSpeed: 1.2, // Accelerated by mid frequencies
     runnerDirection: 1, // OUTWARD energy propagation
     particleEmission: 1.25,
@@ -116,7 +116,7 @@ export const STATE_SIGNATURES: Record<string, ReactorSignatureVector> = {
     runnerSpeed: 0.08,
     runnerDirection: 1,
     particleEmission: 0.06,
-    dustDriftVector: { x: 0.03, y: -0.02, z: 0.0, pullTowardsCenter: false },
+    dustDriftVector: { x: 0.08, y: -0.05, z: 0.0, pullTowardsCenter: false },
     turbineRPM: 0.12,
     pulseRate: 1.4,
     pulsePattern: 'irregular',

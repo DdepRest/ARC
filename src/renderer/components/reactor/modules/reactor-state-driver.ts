@@ -20,6 +20,7 @@ import {
   computeCorePatternBoost,
   computeConduitRunnerProgress,
   type ReactorSignatureVector,
+  type ZoneFocusMultipliers,
 } from "./reactor-signatures";
 import {
   computeReactorVisualTargets,
@@ -367,6 +368,13 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     stageRings: 1.0,
     useLegacyBudget: false,
   };
+  const reusableZoneFocus: ZoneFocusMultipliers = {
+    core: currentSignature.zoneFocus.core,
+    lattice: currentSignature.zoneFocus.lattice,
+    trench: currentSignature.zoneFocus.trench,
+    rings: currentSignature.zoneFocus.rings,
+    particles: currentSignature.zoneFocus.particles,
+  };
   const reusableEnergyFrameInput: EnergyIlluminationFrameInput = {
     elapsedTime: 0,
     state: "idle",
@@ -383,7 +391,7 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     bloomStrengthVisual: 0.5,
     glowIntensity: currentSignature.glowIntensity,
     coreJitter: currentSignature.coreJitter,
-    zoneFocus: currentSignature.zoneFocus,
+    zoneFocus: reusableZoneFocus,
     manualPulseValue: 0,
     ramPulseMult: 1.0,
     reducedMotion: prefersReducedMotion,
@@ -1321,6 +1329,22 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
         ? true
         : undefined;
 
+    const trenchAlarmMult =
+      state === 'alert' || state === 'error'
+        ? computeAlarmZoneModulation(
+            state,
+            elapsedTime,
+            currentSignature.pulseRate,
+            'trench',
+            prefersReducedMotion
+          )
+        : 1.0;
+    reusableZoneFocus.core = currentSignature.zoneFocus.core;
+    reusableZoneFocus.lattice = currentSignature.zoneFocus.lattice;
+    reusableZoneFocus.trench = currentSignature.zoneFocus.trench * trenchAlarmMult;
+    reusableZoneFocus.rings = currentSignature.zoneFocus.rings;
+    reusableZoneFocus.particles = currentSignature.zoneFocus.particles;
+
     reusableEnergyFrameInput.elapsedTime = elapsedTime;
     reusableEnergyFrameInput.state = state;
     reusableEnergyFrameInput.envelope = envelope;
@@ -1336,7 +1360,7 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     reusableEnergyFrameInput.bloomStrengthVisual = currentVisuals.bloomStrength;
     reusableEnergyFrameInput.glowIntensity = currentSignature.glowIntensity;
     reusableEnergyFrameInput.coreJitter = currentSignature.coreJitter;
-    reusableEnergyFrameInput.zoneFocus = currentSignature.zoneFocus;
+    reusableEnergyFrameInput.zoneFocus = reusableZoneFocus;
     reusableEnergyFrameInput.manualPulseValue = manualPulseValue;
     reusableEnergyFrameInput.ramPulseMult = ramPulseMult;
     reusableEnergyFrameInput.reducedMotion = prefersReducedMotion;
