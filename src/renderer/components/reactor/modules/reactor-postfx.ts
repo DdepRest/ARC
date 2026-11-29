@@ -21,6 +21,7 @@ import {
 export interface ReactorPostFX {
   composer: EffectComposer;
   bloomPass: UnrealBloomPass;
+  colorGradePass?: ShaderPass;
   gtaoPass: GTAOPass | null;
   bokehPass: BokehPass | null;
   applyGraphicsConfig: (config: GraphicsConfig, caps?: GpuCapabilities | null) => void;
@@ -321,6 +322,7 @@ export function createReactorPostFX(
   return {
     composer,
     bloomPass,
+    colorGradePass,
     gtaoPass,
     bokehPass,
     applyGraphicsConfig,

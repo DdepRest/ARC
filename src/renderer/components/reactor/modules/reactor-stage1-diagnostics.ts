@@ -3,8 +3,12 @@ import type { ReactorMaterials } from './reactor-materials';
 import type { ReactorLighting } from './reactor-lighting';
 import type { ReactorPostFX } from './reactor-postfx';
 import type { ReactorTextureRegistry } from './reactor-texture-registry';
-import { createNeutralOnlyLightingHelper } from './reactor-neutral-only-diagnostic';
+import {
+  createStage1IsolationHelper,
+  type Stage1DiagnosticMode,
+} from './reactor-neutral-only-diagnostic';
 
+export type { Stage1DiagnosticMode };
 export type Stage1ViewPreset = 'default' | 'front' | 'oblique' | 'chamber' | 'materials';
 
 export const DEFAULT_REACTOR_CAMERA = {
@@ -25,9 +29,20 @@ export interface Stage1DiagnosticsDeps {
 
 export interface Stage1DiagnosticsController {
   applyPostUpdateAndRender: () => void;
+  setDiagnosticMode: (mode: Stage1DiagnosticMode) => Stage1DiagnosticMode;
+  getDiagnosticMode: () => Stage1DiagnosticMode;
   setNeutralOnlyLightingMode: (enabled: boolean) => boolean;
+  setGrayscaleMode: (enabled: boolean) => boolean;
+  isGrayscaleMode: () => boolean;
   dispose: () => void;
 }
+
+const VALID_DIAGNOSTIC_MODES = new Set<Stage1DiagnosticMode>([
+  'production',
+  'neutral-combined',
+  'neutral-direct-only',
+  'pmrem-only',
+]);
 
 export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1DiagnosticsController {
   const { scene, camera, renderer, materials, lighting, postfx, textureRegistry } = deps;
@@ -35,70 +50,18 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
   let activeView: Stage1ViewPreset = 'default';
   let bloomOverride: boolean | null = null;
   let neutralStudioEnabled = false;
-  let neutralOnlyLightingEnabled = false;
+  let activeDiagnosticMode: Stage1DiagnosticMode = 'production';
+  let grayscaleEnabled = false;
   let swatchesVisible = false;
 
-  let studioRig: THREE.Group | null = null;
-  let swatchStrip: THREE.Group | null = null;
-  let savedBackground: THREE.Color | THREE.Texture | null = null;
+  const helper = createStage1IsolationHelper(scene, lighting, materials, postfx);
 
-  const savedLightIntensities = new Map<THREE.Light, number>();
-  const savedEmissives = new Map<THREE.MeshStandardMaterial, number>();
-  const neutralOnlyHelper = createNeutralOnlyLightingHelper(scene, lighting, postfx);
-
-  const ensureStudioRig = () => {
-    if (studioRig) return studioRig;
-    const rig = new THREE.Group();
-    rig.name = 'arc-stage1-neutral-studio-rig';
-
-    const key = new THREE.DirectionalLight(0xfffaf2, 2.75);
-    key.position.set(18, 22, 26);
-    rig.add(key);
-
-    const fill = new THREE.DirectionalLight(0xeef4ff, 1.45);
-    fill.position.set(-22, 8, 18);
-    rig.add(fill);
-
-    const rim = new THREE.DirectionalLight(0xffffff, 1.85);
-    rim.position.set(-6, -20, 14);
-    rig.add(rim);
-
-    const hemi = new THREE.HemisphereLight(0xf6f8fc, 0x262a34, 0.85);
-    rig.add(hemi);
-
-    studioRig = rig;
-    return rig;
-  };
-
-  const ensureSwatchStrip = () => {
-    if (swatchStrip) return swatchStrip;
-    const strip = new THREE.Group();
-    strip.name = 'arc-stage1-material-swatches';
-    const sphereGeo = new THREE.SphereGeometry(0.42, 32, 24);
-    const uv = sphereGeo.getAttribute('uv');
-    if (uv && !sphereGeo.getAttribute('uv2')) {
-      sphereGeo.setAttribute('uv2', uv.clone());
-    }
-
-    const swatchMats: Array<[string, THREE.Material]> = [
-      ['swatch-anodized', materials.anodizedBlack],
-      ['swatch-titanium', materials.brushedTitanium],
-      ['swatch-ceramic', materials.darkCeramic],
-      ['swatch-carbon', materials.darkCarbon],
-      ['swatch-copper', materials.copperWinding],
-      ['swatch-glass', materials.opticGlass],
-    ];
-
-    swatchMats.forEach(([name, mat], i) => {
-      const m = new THREE.Mesh(sphereGeo, mat);
-      m.name = name;
-      m.position.set((i - 2.5) * 1.15, -6.75, 0.6);
-      strip.add(m);
-    });
-
-    swatchStrip = strip;
-    return strip;
-  };
+  const hasActiveOverride = () =>
+    activeView !== 'default' ||
+    bloomOverride !== null ||
+    neutralStudioEnabled ||
+    activeDiagnosticMode !== 'production' ||
+    grayscaleEnabled;
 
   const applyCameraPreset = () => {
     if (activeView === 'default') {
@@ -125,72 +88,14 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     camera.updateProjectionMatrix();
   };
 
-  const applyNeutralLightingState = () => {
-    if (!neutralStudioEnabled) return;
-
-    scene.traverse((obj) => {
-      if (obj instanceof THREE.Light && !obj.parent?.name.startsWith('arc-stage1-neutral-studio')) {
-        if (!savedLightIntensities.has(obj)) {
-          savedLightIntensities.set(obj, obj.intensity);
-        }
-        obj.intensity = 0;
-      }
-      if (obj instanceof THREE.Mesh) {
-        const mat = obj.material;
-        if (mat instanceof THREE.MeshStandardMaterial && mat.emissiveIntensity > 0) {
-          if (!savedEmissives.has(mat)) {
-            savedEmissives.set(mat, mat.emissiveIntensity);
-          }
-          mat.emissiveIntensity = 0;
-        }
-      }
-    });
-
-    const rig = ensureStudioRig();
-    if (!rig.parent) scene.add(rig);
-
-    if (swatchesVisible) {
-      const strip = ensureSwatchStrip();
-      if (!strip.parent) scene.add(strip);
-    } else if (swatchStrip?.parent) {
-      scene.remove(swatchStrip);
-    }
-  };
-
-  const restoreNeutralLightingState = () => {
-    savedLightIntensities.forEach((intensity, light) => {
-      light.intensity = intensity;
-    });
-    savedLightIntensities.clear();
-
-    savedEmissives.forEach((val, mat) => {
-      mat.emissiveIntensity = val;
-    });
-    savedEmissives.clear();
-
-    neutralOnlyHelper.restore();
-
-    if (studioRig?.parent) scene.remove(studioRig);
-    if (swatchStrip?.parent) scene.remove(swatchStrip);
-    if (savedBackground !== null) {
-      scene.background = savedBackground;
-      savedBackground = null;
-    }
-  };
-
   const applyPostUpdateAndRender = () => {
-    const needsOverride =
-      activeView !== 'default' ||
-      bloomOverride !== null ||
-      neutralStudioEnabled ||
-      neutralOnlyLightingEnabled;
-    if (!needsOverride) return;
+    if (!hasActiveOverride()) return;
 
     applyCameraPreset();
     if (neutralStudioEnabled) {
-      applyNeutralLightingState();
-    } else if (neutralOnlyLightingEnabled) {
-      neutralOnlyHelper.apply();
+      helper.applyLegacyStudio(swatchesVisible);
+    } else if (activeDiagnosticMode !== 'production') {
+      helper.applyIsolation(activeDiagnosticMode);
     }
 
     if (bloomOverride !== null) {
@@ -198,18 +103,15 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
       if (!bloomOverride) {
         postfx.bloomPass.strength = 0;
       }
-    } else if (neutralStudioEnabled || neutralOnlyLightingEnabled) {
-      postfx.bloomPass.enabled = false;
-      postfx.bloomPass.strength = 0;
+    }
+
+    if (grayscaleEnabled) {
+      helper.applyGrayscale();
     }
 
     postfx.composer.render();
   };
 
-  /**
-   * Measures REAL WebGL draw calls and rendered triangles directly from `renderer.info.render`
-   * (temporarily disabling autoReset around a clean primary scene pass and full composer pass).
-   */
   const getSceneStats = () => {
     const prevAutoReset = renderer.info.autoReset;
     const prevTarget = renderer.getRenderTarget();
@@ -290,21 +192,55 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     };
   };
 
-  const setNeutralOnlyLightingMode = (enabled: boolean): boolean => {
-    neutralOnlyLightingEnabled = enabled;
-    if (enabled) {
-      if (neutralStudioEnabled) {
-        neutralStudioEnabled = false;
-        restoreNeutralLightingState();
-      }
-      neutralOnlyHelper.apply();
+  const setDiagnosticMode = (mode: Stage1DiagnosticMode): Stage1DiagnosticMode => {
+    const nextMode: Stage1DiagnosticMode = VALID_DIAGNOSTIC_MODES.has(mode) ? mode : 'production';
+
+    if (nextMode !== 'production' && neutralStudioEnabled) {
+      neutralStudioEnabled = false;
+      helper.restoreLegacyStudio();
+    }
+
+    if (nextMode !== activeDiagnosticMode) {
+      helper.restoreIsolation();
+      activeDiagnosticMode = nextMode;
+    }
+
+    if (activeDiagnosticMode !== 'production') {
+      helper.applyIsolation(activeDiagnosticMode);
+    }
+
+    if (hasActiveOverride()) {
       applyPostUpdateAndRender();
     } else {
-      restoreNeutralLightingState();
       postfx.composer.render();
     }
-    return neutralOnlyLightingEnabled;
+    return activeDiagnosticMode;
   };
+
+  const getDiagnosticMode = (): Stage1DiagnosticMode => activeDiagnosticMode;
+
+  const setNeutralOnlyLightingMode = (enabled: boolean): boolean => {
+    setDiagnosticMode(enabled ? 'neutral-combined' : 'production');
+    return activeDiagnosticMode === 'neutral-combined';
+  };
+
+  const setGrayscaleMode = (enabled: boolean): boolean => {
+    grayscaleEnabled = Boolean(enabled);
+    if (grayscaleEnabled) {
+      helper.applyGrayscale();
+      applyPostUpdateAndRender();
+    } else {
+      helper.restoreGrayscale();
+      if (hasActiveOverride()) {
+        applyPostUpdateAndRender();
+      } else {
+        postfx.composer.render();
+      }
+    }
+    return grayscaleEnabled;
+  };
+
+  const isGrayscaleMode = (): boolean => grayscaleEnabled;
 
   if (typeof window !== 'undefined' && import.meta.env?.DEV) {
     (window as any).__reactorStage1Debug = {
@@ -320,34 +256,38 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
         return bloomOverride;
       },
       setNeutralStudioMode: (enabled: boolean, showSwatches = true) => {
-        if (enabled && neutralOnlyLightingEnabled) {
-          neutralOnlyLightingEnabled = false;
-          restoreNeutralLightingState();
+        if (enabled && activeDiagnosticMode !== 'production') {
+          activeDiagnosticMode = 'production';
+          helper.restoreIsolation();
         }
         neutralStudioEnabled = enabled;
         swatchesVisible = showSwatches;
         if (enabled) {
-          if (savedBackground === null) {
-            savedBackground = scene.background;
-          }
-          scene.background = new THREE.Color(0x16181d);
-          applyNeutralLightingState();
+          helper.applyLegacyStudio(swatchesVisible);
           applyPostUpdateAndRender();
         } else {
-          restoreNeutralLightingState();
-          postfx.composer.render();
+          helper.restoreLegacyStudio();
+          if (hasActiveOverride()) applyPostUpdateAndRender();
+          else postfx.composer.render();
         }
         return { neutralStudioEnabled, swatchesVisible };
       },
+      setDiagnosticMode,
+      getDiagnosticMode,
       setNeutralOnlyLightingMode,
+      setGrayscaleMode,
+      isGrayscaleMode,
       getSceneStats,
       reset: () => {
         activeView = 'default';
         bloomOverride = null;
         neutralStudioEnabled = false;
-        neutralOnlyLightingEnabled = false;
+        activeDiagnosticMode = 'production';
+        grayscaleEnabled = false;
         swatchesVisible = false;
-        restoreNeutralLightingState();
+        helper.restoreLegacyStudio();
+        helper.restoreIsolation();
+        helper.restoreGrayscale();
         applyCameraPreset();
         postfx.composer.render();
       },
@@ -355,24 +295,25 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
   }
 
   const dispose = () => {
+    bloomOverride = null;
     neutralStudioEnabled = false;
-    neutralOnlyLightingEnabled = false;
-    restoreNeutralLightingState();
-    if (swatchStrip) {
-      const disposedGeos = new Set<THREE.BufferGeometry>();
-      swatchStrip.traverse((obj) => {
-        if (obj instanceof THREE.Mesh && obj.geometry && !disposedGeos.has(obj.geometry)) {
-          disposedGeos.add(obj.geometry);
-          obj.geometry.dispose();
-        }
-      });
-      swatchStrip = null;
-    }
-    studioRig = null;
+    activeDiagnosticMode = 'production';
+    grayscaleEnabled = false;
+    helper.disposeLegacyStudio();
+    helper.restoreIsolation();
+    helper.restoreGrayscale();
     if (typeof window !== 'undefined') {
       delete (window as any).__reactorStage1Debug;
     }
   };
 
-  return { applyPostUpdateAndRender, setNeutralOnlyLightingMode, dispose };
+  return {
+    applyPostUpdateAndRender,
+    setDiagnosticMode,
+    getDiagnosticMode,
+    setNeutralOnlyLightingMode,
+    setGrayscaleMode,
+    isGrayscaleMode,
+    dispose,
+  };
 }
