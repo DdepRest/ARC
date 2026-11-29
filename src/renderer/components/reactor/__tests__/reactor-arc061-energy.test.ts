@@ -64,52 +64,28 @@ describe("ARC-061 — Reactor Energy Illumination & Magnetic Particle Flow", () 
     const lighting = createReactorLighting(scene, 0xff1e2e);
     const geometry = buildReactorGeometry(scene, materials, lighting, "high");
     const particles = createReactorParticles(scene, 0xff1e2e, geometry.reactorGroup);
-    const energy = createReactorEnergyIlluminationController({
-      materials,
-      lighting,
-      postfx: createMockPostFX() as any,
-    });
+    const energy = createReactorEnergyIlluminationController({ materials, lighting, postfx: createMockPostFX() as any });
     const flow = createReactorParticleFlowController({ particles, coreMotesObj: null });
 
     const pos = (particles.sparksSystem.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array;
-    pos[0] = 3.45; pos[1] = 0.0;
-    pos[3] = 3.15; pos[4] = 0.0;
-    pos[6] = 2.0;  pos[7] = 0.0;
+    pos[0] = 3.45; pos[1] = 0.0; pos[3] = 3.15; pos[4] = 0.0; pos[6] = 2.0; pos[7] = 0.0;
+    const r0_a = Math.hypot(pos[0], pos[1]), r0_b = Math.hypot(pos[3], pos[4]), r0_c = Math.hypot(pos[6], pos[7]);
 
-    const r0_a = Math.hypot(pos[0], pos[1]);
-    const r0_b = Math.hypot(pos[3], pos[4]);
-    const r0_c = Math.hypot(pos[6], pos[7]);
-
-    const env = energy.stepAudioEnvelope(
-      0.016,
-      { bassTarget: 0.5, midTarget: 0.4, trebleTarget: 0.3, currentAudioTarget: 0.6 },
-      true
-    );
-
+    const env = energy.stepAudioEnvelope(0.016, { bassTarget: 0.5, midTarget: 0.4, trebleTarget: 0.3, currentAudioTarget: 0.6 }, true);
+    const frameInput = {
+      elapsedTime: 0, state: "listening", voiceState: "LISTENING", envelope: env, particleDensity: 100,
+      coreCenterWorld: { x: 0, y: 0 }, reducedMotion: false, accentColor: materials.currentColor,
+      particleIntensity: 0.8, signatureEmission: 0.88, signatureParticleFocus: 0.92, stageRings: 1.0,
+    };
     for (let step = 0; step < 8; step++) {
-      flow.updateFrame(0.016, {
-        elapsedTime: step * 0.016,
-        state: "listening",
-        voiceState: "LISTENING",
-        envelope: env,
-        particleDensity: 100,
-        coreCenterWorld: { x: 0, y: 0 },
-        reducedMotion: false,
-        accentColor: materials.currentColor,
-        particleIntensity: 0.8,
-        signatureEmission: 0.88,
-        signatureParticleFocus: 0.92,
-        stageRings: 1.0,
-      });
+      frameInput.elapsedTime = step * 0.016;
+      flow.updateFrame(0.016, frameInput);
     }
 
     expect(Math.hypot(pos[0], pos[1])).toBeLessThan(r0_a);
     expect(Math.hypot(pos[3], pos[4])).toBeLessThan(r0_b);
     expect(Math.hypot(pos[6], pos[7])).toBeLessThan(r0_c);
-
-    particles.dispose();
-    lighting.dispose();
-    materials.dispose();
+    particles.dispose(); lighting.dispose(); materials.dispose();
   });
 
   it("2. accelerates inward speed and absorbedEnergy with active microphone signal vs silence", () => {
@@ -193,14 +169,17 @@ describe("ARC-061 — Reactor Energy Illumination & Magnetic Particle Flow", () 
     expect(drSpeaking).toBeGreaterThan(0.01);
   });
 
-  it("5 & 6. evaluates exact captureFade smoothstep(1.42, 1.68), 450 particleDensity scaling, and local parenting", () => {
+  it("5 & 6. evaluates exact captureFade smoothstep(1.42, 1.68), 450 particleDensity scaling with stable object identity, and local parenting", () => {
     expect(evaluateCaptureFade(1.68)).toBeCloseTo(1.0, 5);
     expect(evaluateCaptureFade(1.55)).toBeCloseTo(0.5, 5);
     expect(evaluateCaptureFade(1.42)).toBeCloseTo(0.0, 5);
     expect(evaluateCaptureFade(1.35)).toBe(0.0);
 
-    expect(computeParticleLayerCounts(0, false).total).toBe(0);
-    expect(computeParticleLayerCounts(25, false)).toMatchObject({ dust: 29, bokeh: 6, stream: 52, sparks: 25, total: 112 });
+    const c0 = computeParticleLayerCounts(0, false);
+    expect(c0.total).toBe(0);
+    const c25 = computeParticleLayerCounts(25, false);
+    expect(c25).toBe(c0);
+    expect(c25).toMatchObject({ dust: 29, bokeh: 6, stream: 52, sparks: 25, total: 112 });
     expect(computeParticleLayerCounts(50, false)).toMatchObject({ dust: 58, bokeh: 12, stream: 105, sparks: 50, total: 225 });
     expect(computeParticleLayerCounts(60, false)).toMatchObject({ dust: 70, bokeh: 14, stream: 126, sparks: 60, total: 270 });
     expect(computeParticleLayerCounts(100, false)).toMatchObject({ dust: 116, bokeh: 24, stream: 210, sparks: 100, total: 450 });
@@ -213,6 +192,12 @@ describe("ARC-061 — Reactor Energy Illumination & Magnetic Particle Flow", () 
     expect(particles.bokehSystem.parent).toBe(scene);
     expect(particles.sparksSystem.parent).toBe(reactorGroup);
     expect(particles.energySparksSystem.parent).toBe(reactorGroup);
+
+    const applied25 = particles.applyParticleDensity(25, false);
+    expect(applied25).toMatchObject({ dust: 29, bokeh: 6, stream: 52, sparks: 25, total: 112 });
+    const applied100 = particles.applyParticleDensity(100, false);
+    expect(applied100).toBe(applied25);
+    expect(applied100).toMatchObject({ dust: 116, bokeh: 24, stream: 210, sparks: 100, total: 450 });
 
     const flow = createReactorParticleFlowController({ particles, coreMotesObj: null });
     const pos = (particles.sparksSystem.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array;
@@ -235,7 +220,7 @@ describe("ARC-061 — Reactor Energy Illumination & Magnetic Particle Flow", () 
     particles.dispose();
   });
 
-  it("7, 8, 9 & 10. validates zero per-frame allocations, 4-band audio, lighting tiers, trenchRectLights symmetry, volumetricRays & Bloom", () => {
+  it("7, 8, 9 & 10. validates reusable result object identity, 4-band audio, lighting tiers, trenchRectLights symmetry, volumetricRays & Bloom", () => {
     const scene = new THREE.Scene();
     const materials = createReactorMaterials("red");
     const lighting = createReactorLighting(scene, 0xff1e2e);
@@ -275,67 +260,68 @@ describe("ARC-061 — Reactor Energy Illumination & Magnetic Particle Flow", () 
     });
     const flow = createReactorParticleFlowController({ particles, coreMotesObj: null });
 
-    const envRef1 = energy.stepAudioEnvelope(
-      0.016,
-      { bassTarget: 0.7, midTarget: 0.5, trebleTarget: 0.6, currentAudioTarget: 0.65 },
-      true
-    );
+    const rawTargets = { bassTarget: 0.7, midTarget: 0.5, trebleTarget: 0.6, currentAudioTarget: 0.65 };
+    const envRef1 = energy.stepAudioEnvelope(0.016, rawTargets, true);
+    const flowInput = {
+      elapsedTime: 0,
+      state: "listening",
+      voiceState: "LISTENING",
+      envelope: envRef1,
+      particleDensity: 100,
+      coreCenterWorld: { x: 0, y: 0 },
+      reducedMotion: false,
+      accentColor: materials.currentColor,
+      particleIntensity: 0.85,
+      signatureEmission: 0.88,
+      signatureParticleFocus: 0.92,
+      stageRings: 1.0,
+    };
     let stepRef1: any = null;
+    let countsRef1: any = null;
     for (let f = 0; f < 60; f++) {
-      const env = energy.stepAudioEnvelope(
-        0.016,
-        { bassTarget: 0.7, midTarget: 0.5, trebleTarget: 0.6, currentAudioTarget: 0.65 },
-        true
-      );
+      const env = energy.stepAudioEnvelope(0.016, rawTargets, true);
       expect(env).toBe(envRef1);
-      const step = flow.updateFrame(0.016, {
-        elapsedTime: f * 0.016,
-        state: "listening",
-        voiceState: "LISTENING",
-        envelope: env,
-        particleDensity: 100,
-        coreCenterWorld: { x: 0, y: 0 },
-        reducedMotion: false,
-        accentColor: materials.currentColor,
-        particleIntensity: 0.85,
-        signatureEmission: 0.88,
-        signatureParticleFocus: 0.92,
-        stageRings: 1.0,
-      });
-      if (f === 0) stepRef1 = step;
+      flowInput.elapsedTime = f * 0.016;
+      const step = flow.updateFrame(0.016, flowInput);
+      if (f === 0) {
+        stepRef1 = step;
+        countsRef1 = step.activeCounts;
+      }
       expect(step).toBe(stepRef1);
+      expect(step.activeCounts).toBe(countsRef1);
     }
     expect(envRef1.smoothBass).toBeGreaterThan(0.5);
     expect(envRef1.smoothMid).toBeGreaterThan(0.35);
     expect(envRef1.smoothTreble).toBeGreaterThan(0.45);
     expect(envRef1.smoothTotal).toBeGreaterThan(0.5);
 
+    const plasmaEnergySpy = vi.spyOn(materials, "updateCorePlasmaEnergy");
+    const energyInput = {
+      elapsedTime: 1.0,
+      state: "listening",
+      envelope: envRef1,
+      absorbedEnergy: 0.5,
+      effectiveConfig: GRAPHICS_PRESETS.Eco,
+      isGlowActive: true,
+      masterGlow: 1.0,
+      stageCenter: 1.0,
+      stageTrench: 1.0,
+      stageRings: 1.0,
+      stageOuter: 1.0,
+      coreIntensity: 0.85,
+      bloomStrengthVisual: 0.75,
+      glowIntensity: 0.88,
+      coreJitter: 0.02,
+      zoneFocus: { core: 1, lattice: 1, trench: 0.8, rings: 0.6, particles: 0.9 },
+      manualPulseValue: 0,
+      ramPulseMult: 1,
+      reducedMotion: false,
+    };
     const runWithPreset = (preset: "Eco" | "Balanced" | "Cinematic") => {
       const cfg = GRAPHICS_PRESETS[preset];
       materials.applyGraphicsConfig(cfg);
-      for (let i = 0; i < 20; i++) {
-        energy.updateEnergy(0.016, {
-          elapsedTime: 1.0,
-          state: "listening",
-          envelope: envRef1,
-          absorbedEnergy: 0.5,
-          effectiveConfig: cfg,
-          isGlowActive: true,
-          masterGlow: 1.0,
-          stageCenter: 1.0,
-          stageTrench: 1.0,
-          stageRings: 1.0,
-          stageOuter: 1.0,
-          coreIntensity: 0.85,
-          bloomStrengthVisual: 0.75,
-          glowIntensity: 0.88,
-          coreJitter: 0.02,
-          zoneFocus: { core: 1, lattice: 1, trench: 0.8, rings: 0.6, particles: 0.9 },
-          manualPulseValue: 0,
-          ramPulseMult: 1,
-          reducedMotion: false,
-        });
-      }
+      energyInput.effectiveConfig = cfg;
+      for (let i = 0; i < 20; i++) energy.updateEnergy(0.016, energyInput);
     };
 
     runWithPreset("Eco");
@@ -359,6 +345,8 @@ describe("ARC-061 — Reactor Energy Illumination & Magnetic Particle Flow", () 
     expect(postfx.bloomPass.threshold).toBeCloseTo(0.52, 2);
     expect(postfx.bloomPass.strength).toBeLessThanOrEqual(0.48);
     expect(CORE_PLASMA_SHADER_CONFIG.cacheVersion).toBe("v5");
+    expect(plasmaEnergySpy.mock.calls.length).toBeGreaterThan(2);
+    expect(plasmaEnergySpy.mock.calls[0][0]).toBe(plasmaEnergySpy.mock.calls[1][0]);
 
     particles.dispose();
     lighting.dispose();

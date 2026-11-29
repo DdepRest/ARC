@@ -5,7 +5,11 @@ import type { ReactorLighting } from './reactor-lighting';
 import type { ReactorPostFX } from './reactor-postfx';
 import type { ZoneFocusMultipliers } from './reactor-signatures';
 import { exponentialSmooth } from '../reactorMetrics';
-import { updateCoreVolumetricRays } from './reactor-volumetric-rays';
+import {
+  updateCoreVolumetricRays,
+  type VolumetricRaysUpdateParams,
+} from './reactor-volumetric-rays';
+import type { CorePlasmaDynamicEnergyInput } from './reactor-core-plasma';
 
 export interface RawAudioTargets {
   bassTarget: number;
@@ -78,6 +82,11 @@ function smoothBand(prev: number, target: number, dt: number): number {
   return exponentialSmooth(prev, target, rate, dt) || 0.0;
 }
 
+function pickBandDriver(idx: number, smoothBass: number, smoothMid: number, smoothTreble: number): number {
+  const slot = idx % 3;
+  return slot === 0 ? smoothBass : slot === 1 ? smoothMid : smoothTreble;
+}
+
 function updatePointLight(
   light: THREE.Light | null | undefined,
   enabled: boolean,
@@ -123,6 +132,23 @@ export function createReactorEnergyIlluminationController(params: {
 
   const warmSpillTint = new THREE.Color(0xff6020);
   const spillColorWork = new THREE.Color();
+
+  const reusablePlasmaEnergyInput: CorePlasmaDynamicEnergyInput = {
+    time: 0.0,
+    audioLevel: 0.0,
+    emissiveGain: 0.0,
+    hotGain: 0.0,
+    envelopeGain: 0.0,
+    vortexGain: 0.0,
+  };
+
+  const reusableVolumetricRaysParams: VolumetricRaysUpdateParams = {
+    enabled: false,
+    color: materials.currentColor,
+    intensity: 0.0,
+    time: 0.0,
+    midLevel: 0.0,
+  };
 
   const stepAudioEnvelope = (
     delta: number,
@@ -184,22 +210,21 @@ export function createReactorEnergyIlluminationController(params: {
     const isCinePlasma =
       gfx?.glslPlasmaShader !== false && (gfx?.dynamicPointLights === 'full' || gfx?.pmremQuality === 'high');
     if (typeof materials.updateCorePlasmaEnergy === 'function') {
-      materials.updateCorePlasmaEnergy({
-        time: elapsedTime,
-        audioLevel: smoothTotal,
-        emissiveGain: isGlowActive
-          ? Math.min(2.25, ((isCinePlasma ? 1.82 : 1.56) + reservoir * 0.34 + smoothBass * 0.22 + coreIntensity * 0.14) * stageCenter)
-          : 0.0,
-        hotGain: isGlowActive
-          ? Math.min(1.75, ((isCinePlasma ? 1.32 : 1.22) + smoothBass * 0.26 + reservoir * 0.20 + manualPulseValue * 0.15) * stageCenter)
-          : 0.0,
-        envelopeGain: isGlowActive
-          ? Math.min(1.62, ((isCinePlasma ? 1.24 : 1.08) + reservoir * 0.24 + smoothTotal * 0.22) * stageCenter)
-          : 0.0,
-        vortexGain: isGlowActive
-          ? Math.min(1.52, ((isCinePlasma ? 1.12 : 0.98) + smoothTreble * 0.28 + smoothMid * 0.18 + reservoir * 0.16) * stageTrench)
-          : 0.0,
-      });
+      reusablePlasmaEnergyInput.time = elapsedTime;
+      reusablePlasmaEnergyInput.audioLevel = smoothTotal;
+      reusablePlasmaEnergyInput.emissiveGain = isGlowActive
+        ? Math.min(2.25, ((isCinePlasma ? 1.82 : 1.56) + reservoir * 0.34 + smoothBass * 0.22 + coreIntensity * 0.14) * stageCenter)
+        : 0.0;
+      reusablePlasmaEnergyInput.hotGain = isGlowActive
+        ? Math.min(1.75, ((isCinePlasma ? 1.32 : 1.22) + smoothBass * 0.26 + reservoir * 0.20 + manualPulseValue * 0.15) * stageCenter)
+        : 0.0;
+      reusablePlasmaEnergyInput.envelopeGain = isGlowActive
+        ? Math.min(1.62, ((isCinePlasma ? 1.24 : 1.08) + reservoir * 0.24 + smoothTotal * 0.22) * stageCenter)
+        : 0.0;
+      reusablePlasmaEnergyInput.vortexGain = isGlowActive
+        ? Math.min(1.52, ((isCinePlasma ? 1.12 : 0.98) + smoothTreble * 0.28 + smoothMid * 0.18 + reservoir * 0.16) * stageTrench)
+        : 0.0;
+      materials.updateCorePlasmaEnergy(reusablePlasmaEnergyInput);
     }
 
     // 3. Coordinated Dynamic Reactor Illumination across Eco / Balanced / Cinematic
@@ -238,25 +263,30 @@ export function createReactorEnergyIlluminationController(params: {
     updatePointLight(lighting.rimLight, isGlowActive && !isEco, activeColor, targetRim, lerpAlpha);
 
     const showStandardLights = enablePerimeterLightOverride !== undefined ? enablePerimeterLightOverride : !isEco;
-    const bandDrivers = [smoothBass, smoothMid, smoothTreble];
     const trenchFocus = Math.max(0.45, zoneFocus?.trench ?? 0.72);
 
-    (lighting.trenchLights || []).forEach((light, idx) => {
-      const bandVal = bandDrivers[idx % 3] || 0.0;
-      const targetTrench = Math.min(
-        isFull ? 1.75 : 1.35,
-        ((isFull ? 0.92 : 0.68) + bandVal * 0.46 + reservoir * 0.28 + smoothTotal * 0.20) *
-          (0.75 + 0.25 * trenchFocus) *
-          stageTrench
-      );
-      updatePointLight(light, isGlowActive && showStandardLights, activeColor, targetTrench, lerpAlpha);
-    });
+    const trenchLights = lighting.trenchLights;
+    if (trenchLights) {
+      for (let idx = 0; idx < trenchLights.length; idx++) {
+        const bandVal = pickBandDriver(idx, smoothBass, smoothMid, smoothTreble) || 0.0;
+        const targetTrench = Math.min(
+          isFull ? 1.75 : 1.35,
+          ((isFull ? 0.92 : 0.68) + bandVal * 0.46 + reservoir * 0.28 + smoothTotal * 0.20) *
+            (0.75 + 0.25 * trenchFocus) *
+            stageTrench
+        );
+        updatePointLight(trenchLights[idx], isGlowActive && showStandardLights, activeColor, targetTrench, lerpAlpha);
+      }
+    }
 
-    (lighting.trenchRectLights || []).forEach((rectLight, idx) => {
-      const bandVal = bandDrivers[idx % 3] || 0.0;
-      const targetRect = Math.min(2.65, (1.35 + bandVal * 0.75 + reservoir * 0.42 + smoothTotal * 0.28) * stageTrench);
-      updatePointLight(rectLight, isGlowActive && isFull, activeColor, targetRect, lerpAlpha);
-    });
+    const trenchRectLights = lighting.trenchRectLights;
+    if (trenchRectLights) {
+      for (let idx = 0; idx < trenchRectLights.length; idx++) {
+        const bandVal = pickBandDriver(idx, smoothBass, smoothMid, smoothTreble) || 0.0;
+        const targetRect = Math.min(2.65, (1.35 + bandVal * 0.75 + reservoir * 0.42 + smoothTotal * 0.28) * stageTrench);
+        updatePointLight(trenchRectLights[idx], isGlowActive && isFull, activeColor, targetRect, lerpAlpha);
+      }
+    }
 
     const glowFactor = stageOuter * Math.max(0.65, glowIntensity);
     for (let i = 0; i < 3; i++) {
@@ -275,13 +305,14 @@ export function createReactorEnergyIlluminationController(params: {
 
     // 4. Localized Aperture Volumetric Rays
     const raysEnabled = Boolean(gfx?.volumetricRays) && isGlowActive;
-    updateCoreVolumetricRays(sceneRefs.volumetricRaysMesh, {
-      enabled: raysEnabled,
-      color: activeColor,
-      intensity: raysEnabled ? (0.58 + coreIntensity * 0.28 + reservoir * 0.32 + smoothBass * 0.20) * stageCenter : 0.0,
-      time: elapsedTime,
-      midLevel: smoothMid,
-    });
+    reusableVolumetricRaysParams.enabled = raysEnabled;
+    reusableVolumetricRaysParams.color = activeColor;
+    reusableVolumetricRaysParams.intensity = raysEnabled
+      ? (0.58 + coreIntensity * 0.28 + reservoir * 0.32 + smoothBass * 0.20) * stageCenter
+      : 0.0;
+    reusableVolumetricRaysParams.time = elapsedTime;
+    reusableVolumetricRaysParams.midLevel = smoothMid;
+    updateCoreVolumetricRays(sceneRefs.volumetricRaysMesh, reusableVolumetricRaysParams);
 
     // 5. Coordinated Profile-Aware Bloom Threshold & Strength
     if (gfx && typeof gfx.bloomThreshold === 'number') {

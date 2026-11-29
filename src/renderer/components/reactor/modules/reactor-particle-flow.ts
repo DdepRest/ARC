@@ -66,21 +66,34 @@ function makeCounts(dust: number, bokeh: number, ambientTotal: number, stream: n
   };
 }
 
-export function computeParticleLayerCounts(effectiveParticleDensity: number, useLegacyBudget = false): ParticleLayerActiveCounts {
+function writeCounts(target: ParticleLayerActiveCounts, dust: number, bokeh: number, ambientTotal: number, stream: number, sparks: number): ParticleLayerActiveCounts {
+  const total = ambientTotal + stream + sparks;
+  target.dust = target.dustActive = dust;
+  target.bokeh = target.bokehActive = bokeh;
+  target.ambientTotal = target.ambientTotalActive = ambientTotal;
+  target.stream = target.streamActive = stream;
+  target.sparks = target.sparksActive = sparks;
+  target.total = target.totalActive = total;
+  return target;
+}
+
+const reusableLayerCounts: ParticleLayerActiveCounts = makeCounts(0, 0, 0, 0, 0);
+
+export function computeParticleLayerCounts(effectiveParticleDensity: number, useLegacyBudget = false, out: ParticleLayerActiveCounts = reusableLayerCounts): ParticleLayerActiveCounts {
   const clamped = Math.max(0, Math.min(100, Number.isFinite(effectiveParticleDensity) ? effectiveParticleDensity : 0));
-  if (clamped <= 0) return makeCounts(0, 0, 0, 0, 0);
+  if (clamped <= 0) return writeCounts(out, 0, 0, 0, 0, 0);
   const ratio = clamped / 100;
   if (useLegacyBudget) {
     const dust = Math.floor(64 * ratio);
     const stream = Math.floor(24 * ratio);
-    return makeCounts(dust, 0, dust, stream, 0);
+    return writeCounts(out, dust, 0, dust, stream, 0);
   }
   const ambientTotal = Math.floor(PARTICLE_LAYER_CAPACITIES.ambientTotal * ratio);
   const bokeh = Math.floor(PARTICLE_LAYER_CAPACITIES.bokeh * ratio);
   const dust = ambientTotal - bokeh;
   const stream = Math.floor(PARTICLE_LAYER_CAPACITIES.stream * ratio);
   const sparks = Math.floor(PARTICLE_LAYER_CAPACITIES.sparks * ratio);
-  return makeCounts(dust, bokeh, ambientTotal, stream, sparks);
+  return writeCounts(out, dust, bokeh, ambientTotal, stream, sparks);
 }
 
 export function evaluateCaptureFade(rLocal: number): number {
@@ -91,6 +104,63 @@ export function evaluateCaptureFade(rLocal: number): number {
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0.0, Math.min(1.0, (x - edge0) / Math.max(1e-6, edge1 - edge0)));
   return t * t * (3.0 - 2.0 * t);
+}
+
+function updateAmbientPool(
+  sys: THREE.Points | null | undefined, activeCount: number, baseSize: number, sizeBoost: number, baseOpacity: number,
+  dt: number, elapsedTime: number, cx: number, cy: number, isListening: boolean, motionScale: number,
+  smoothTotal: number, smoothMid: number, smoothTreble: number, stageRings: number, accentColor: THREE.Color, rng: () => number
+): void {
+  if (!sys || activeCount <= 0) return;
+  const posAttr = sys.geometry.attributes.position as THREE.BufferAttribute;
+  const colAttr = sys.geometry.attributes.color as THREE.BufferAttribute | undefined;
+  const positions = posAttr.array as Float32Array;
+  const colors = colAttr ? (colAttr.array as Float32Array) : null;
+  const phases = sys.userData.phases as Float32Array | undefined;
+  const freqs = sys.userData.freqs as Float32Array | undefined;
+  const ambR = accentColor.r * 0.94 + 0.06, ambG = accentColor.g * 0.94 + 0.06, ambB = accentColor.b * 0.94 + 0.06;
+
+  for (let i = 0; i < activeCount; i++) {
+    const ix = i * 3;
+    const phase = phases ? phases[i] : i * 0.73;
+    const freq = freqs ? freqs[i] : 0.45;
+    let px = positions[ix], py = positions[ix + 1];
+    const relX = px - cx, relY = py - cy;
+    let rRel = Math.hypot(relX, relY) || 2.5;
+
+    if (isListening) {
+      const pull = ((0.14 + smoothTotal * 0.28) * motionScale) / rRel;
+      const swirl = ((0.12 + smoothMid * 0.18) * motionScale) / rRel;
+      px += (-relX * pull - relY * swirl) * dt;
+      py += (-relY * pull + relX * swirl) * dt;
+    } else {
+      px += Math.sin(elapsedTime * 0.36 + phase) * 0.14 * dt * motionScale;
+      py += (0.08 + Math.cos(elapsedTime * 0.30 + phase) * 0.10) * dt * motionScale;
+    }
+    if (py > 8.5) py = -8.4; else if (py < -8.5) py = 8.4;
+    if (px > 14.7) px = -14.6; else if (px < -14.7) px = 14.6;
+    rRel = Math.hypot(px - cx, py - cy);
+    if (rRel <= 1.42) {
+      const ang = rng() * Math.PI * 2;
+      rRel = 6.2 + rng() * 6.5;
+      px = cx + Math.cos(ang) * rRel;
+      py = cy + Math.sin(ang) * rRel;
+    }
+    positions[ix] = px; positions[ix + 1] = py;
+    if (colors) {
+      const edgeX = Math.max(0.0, Math.min(1.0, (14.75 - Math.abs(px)) / 1.15));
+      const edgeY = Math.max(0.0, Math.min(1.0, (8.52 - Math.abs(py)) / 0.85));
+      const shimmer = 0.48 + 0.52 * (0.5 + 0.5 * Math.sin(elapsedTime * freq + phase));
+      const lum = shimmer * edgeX * edgeY * evaluateCaptureFade(rRel) * (0.85 + smoothTotal * 0.25 + smoothTreble * 0.25);
+      colors[ix] = ambR * lum; colors[ix + 1] = ambG * lum; colors[ix + 2] = ambB * lum;
+    }
+  }
+  posAttr.needsUpdate = true;
+  if (colAttr) colAttr.needsUpdate = true;
+  if (sys.material instanceof THREE.PointsMaterial) {
+    sys.material.size = baseSize + sizeBoost;
+    sys.material.opacity = Math.min(0.88, baseOpacity * stageRings);
+  }
 }
 
 export function createReactorParticleFlowController(
@@ -109,18 +179,20 @@ export function createReactorParticleFlowController(
       reducedMotion, accentColor, particleIntensity, signatureEmission, signatureParticleFocus, stageRings, useLegacyBudget,
     } = input;
 
+    const ac = reusableResult.activeCounts;
     const rawCounts =
       particles && typeof particles.applyParticleDensity === 'function'
         ? particles.applyParticleDensity(particleDensity, Boolean(useLegacyBudget))
-        : computeParticleLayerCounts(particleDensity, Boolean(useLegacyBudget));
+        : computeParticleLayerCounts(particleDensity, Boolean(useLegacyBudget), ac);
 
-    const ac = reusableResult.activeCounts;
-    ac.dust = ac.dustActive = rawCounts.dustActive ?? 0;
-    ac.bokeh = ac.bokehActive = rawCounts.bokehActive ?? 0;
-    ac.ambientTotal = ac.ambientTotalActive = rawCounts.ambientTotalActive ?? ac.dust + ac.bokeh;
-    ac.stream = ac.streamActive = rawCounts.streamActive ?? 0;
-    ac.sparks = ac.sparksActive = rawCounts.sparksActive ?? 0;
-    ac.total = ac.totalActive = rawCounts.totalActive ?? ac.ambientTotal + ac.stream + ac.sparks;
+    if (rawCounts !== ac) {
+      const dust = rawCounts.dustActive ?? 0;
+      const bokeh = rawCounts.bokehActive ?? 0;
+      const ambientTotal = rawCounts.ambientTotalActive ?? dust + bokeh;
+      const stream = rawCounts.streamActive ?? 0;
+      const sparks = rawCounts.sparksActive ?? 0;
+      writeCounts(ac, dust, bokeh, ambientTotal, stream, sparks);
+    }
     reusableResult.absorbedEnergy = 0.0;
 
     if (coreMotesObj) {
@@ -288,61 +360,14 @@ export function createReactorParticleFlowController(
 
     // LAYER 1: AMBIENT SPATIAL DUST (116 dust + 24 bokeh = 140 in scene space)
     const cx = coreCenterWorld.x, cy = coreCenterWorld.y;
-    const updateAmbientPool = (sys: THREE.Points | null | undefined, activeCount: number, baseSize: number, sizeBoost: number, baseOpacity: number) => {
-      if (!sys || activeCount <= 0) return;
-      const posAttr = sys.geometry.attributes.position as THREE.BufferAttribute;
-      const colAttr = sys.geometry.attributes.color as THREE.BufferAttribute | undefined;
-      const positions = posAttr.array as Float32Array;
-      const colors = colAttr ? (colAttr.array as Float32Array) : null;
-      const phases = sys.userData.phases as Float32Array | undefined;
-      const freqs = sys.userData.freqs as Float32Array | undefined;
-      const ambR = accentColor.r * 0.94 + 0.06, ambG = accentColor.g * 0.94 + 0.06, ambB = accentColor.b * 0.94 + 0.06;
-
-      for (let i = 0; i < activeCount; i++) {
-        const ix = i * 3;
-        const phase = phases ? phases[i] : i * 0.73;
-        const freq = freqs ? freqs[i] : 0.45;
-        let px = positions[ix], py = positions[ix + 1];
-        const relX = px - cx, relY = py - cy;
-        let rRel = Math.hypot(relX, relY) || 2.5;
-
-        if (isListening) {
-          const pull = ((0.14 + smoothTotal * 0.28) * motionScale) / rRel;
-          const swirl = ((0.12 + smoothMid * 0.18) * motionScale) / rRel;
-          px += (-relX * pull - relY * swirl) * dt;
-          py += (-relY * pull + relX * swirl) * dt;
-        } else {
-          px += Math.sin(elapsedTime * 0.36 + phase) * 0.14 * dt * motionScale;
-          py += (0.08 + Math.cos(elapsedTime * 0.30 + phase) * 0.10) * dt * motionScale;
-        }
-        if (py > 8.5) py = -8.4; else if (py < -8.5) py = 8.4;
-        if (px > 14.7) px = -14.6; else if (px < -14.7) px = 14.6;
-        rRel = Math.hypot(px - cx, py - cy);
-        if (rRel <= 1.42) {
-          const ang = rng() * Math.PI * 2;
-          rRel = 6.2 + rng() * 6.5;
-          px = cx + Math.cos(ang) * rRel;
-          py = cy + Math.sin(ang) * rRel;
-        }
-        positions[ix] = px; positions[ix + 1] = py;
-        if (colors) {
-          const edgeX = Math.max(0.0, Math.min(1.0, (14.75 - Math.abs(px)) / 1.15));
-          const edgeY = Math.max(0.0, Math.min(1.0, (8.52 - Math.abs(py)) / 0.85));
-          const shimmer = 0.48 + 0.52 * (0.5 + 0.5 * Math.sin(elapsedTime * freq + phase));
-          const lum = shimmer * edgeX * edgeY * evaluateCaptureFade(rRel) * (0.85 + smoothTotal * 0.25 + smoothTreble * 0.25);
-          colors[ix] = ambR * lum; colors[ix + 1] = ambG * lum; colors[ix + 2] = ambB * lum;
-        }
-      }
-      posAttr.needsUpdate = true;
-      if (colAttr) colAttr.needsUpdate = true;
-      if (sys.material instanceof THREE.PointsMaterial) {
-        sys.material.size = baseSize + sizeBoost;
-        sys.material.opacity = Math.min(0.88, baseOpacity * stageRings);
-      }
-    };
-
-    updateAmbientPool(particles.dustParticles, ac.dust, 0.26, smoothTreble * 0.05, 0.72 + smoothTotal * 0.12);
-    updateAmbientPool(particles.bokehSystem, ac.bokeh, 0.76, smoothBass * 0.14, 0.42 + smoothBass * 0.10);
+    updateAmbientPool(
+      particles.dustParticles, ac.dust, 0.26, smoothTreble * 0.05, 0.72 + smoothTotal * 0.12,
+      dt, elapsedTime, cx, cy, isListening, motionScale, smoothTotal, smoothMid, smoothTreble, stageRings, accentColor, rng
+    );
+    updateAmbientPool(
+      particles.bokehSystem, ac.bokeh, 0.76, smoothBass * 0.14, 0.42 + smoothBass * 0.10,
+      dt, elapsedTime, cx, cy, isListening, motionScale, smoothTotal, smoothMid, smoothTreble, stageRings, accentColor, rng
+    );
 
     const baselineFlux = isListening ? 0.16 + smoothTotal * 0.48 + smoothBass * 0.24 : 0.0;
     reusableResult.absorbedEnergy = Math.min(1.0, baselineFlux + Math.min(1.0, absorbedCount * 0.18));

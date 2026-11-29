@@ -300,8 +300,14 @@ export function createReactorParticles(
   hudOrbitals.name = "arc-hud-orbitals";
   reactorGroup.add(hudOrbitals);
 
+  const reusableActiveCounts: ParticleLayerActiveCounts = {
+    dust: 0, bokeh: 0, ambientTotal: 0, stream: 0, sparks: 0, total: 0,
+    dustActive: 0, bokehActive: 0, ambientTotalActive: 0,
+    streamActive: 0, sparksActive: 0, totalActive: 0,
+  };
+
   const applyParticleDensity = (density: number, useLegacyBudget = false): ParticleLayerActiveCounts => {
-    const counts = computeParticleLayerCounts(density, useLegacyBudget);
+    const counts = computeParticleLayerCounts(density, useLegacyBudget, reusableActiveCounts);
     dustParticles.visible = counts.dustActive > 0;
     dustParticles.geometry.setDrawRange(0, counts.dustActive);
     bokehSystem.visible = counts.bokehActive > 0;

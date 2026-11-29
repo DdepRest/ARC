@@ -56,6 +56,12 @@ export function useReactor3D(
   let midTarget = 0;
   let trebleTarget = 0;
   let currentAudioTarget = 0;
+  const reusableAudioTargets = {
+    bassTarget: 0,
+    midTarget: 0,
+    trebleTarget: 0,
+    currentAudioTarget: 0,
+  };
 
   let animationFrameId: number | null = null;
   let isPageVisible = !document.hidden;
@@ -567,7 +573,13 @@ export function useReactor3D(
       getSettingsStore: () => settingsStore,
       getSystemStore: () => systemStore,
       getUIStore: () => uiStore,
-      getAudioTargets: () => ({ bassTarget, midTarget, trebleTarget, currentAudioTarget }),
+      getAudioTargets: () => {
+        reusableAudioTargets.bassTarget = bassTarget;
+        reusableAudioTargets.midTarget = midTarget;
+        reusableAudioTargets.trebleTarget = trebleTarget;
+        reusableAudioTargets.currentAudioTarget = currentAudioTarget;
+        return reusableAudioTargets;
+      },
     });
 
     if (import.meta.env?.DEV) {

@@ -28,8 +28,15 @@ import {
   type AudioBands,
   type ReactorVisualTargets,
 } from "../reactorMetrics";
-import { createReactorEnergyIlluminationController } from "./reactor-energy-illumination";
-import { createReactorParticleFlowController } from "./reactor-particle-flow";
+import {
+  createReactorEnergyIlluminationController,
+  type EnergyIlluminationFrameInput,
+  type RawAudioTargets,
+} from "./reactor-energy-illumination";
+import {
+  createReactorParticleFlowController,
+  type ParticleFlowFrameInput,
+} from "./reactor-particle-flow";
 
 export interface ReactorStateDriverParams {
   scene: THREE.Scene;
@@ -327,6 +334,57 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     coreMotesObj,
   });
 
+  const reusableFallbackAudio: RawAudioTargets = {
+    bassTarget: 0,
+    midTarget: 0,
+    trebleTarget: 0,
+    currentAudioTarget: 0,
+  };
+  const reusableSmoothedBands: AudioBands = {
+    bass: 0,
+    mid: 0,
+    treble: 0,
+    total: 0,
+  };
+  const reusableCoreCenterWorld = { x: 0, y: 0 };
+  const reusableParticleFlowInput: ParticleFlowFrameInput = {
+    elapsedTime: 0,
+    state: "idle",
+    voiceState: "IDLE",
+    envelope: energyIllumination.getEnvelopeState(),
+    particleDensity: 100,
+    coreCenterWorld: reusableCoreCenterWorld,
+    reducedMotion: prefersReducedMotion,
+    accentColor: materials.currentColor,
+    particleIntensity: 0.4,
+    signatureEmission: currentSignature.particleEmission,
+    signatureParticleFocus: currentSignature.zoneFocus.particles,
+    stageRings: 1.0,
+    useLegacyBudget: false,
+  };
+  const reusableEnergyFrameInput: EnergyIlluminationFrameInput = {
+    elapsedTime: 0,
+    state: "idle",
+    envelope: energyIllumination.getEnvelopeState(),
+    absorbedEnergy: 0,
+    effectiveConfig: undefined,
+    isGlowActive: true,
+    masterGlow: 1.0,
+    stageCenter: 1.0,
+    stageTrench: 1.0,
+    stageRings: 1.0,
+    stageOuter: 1.0,
+    coreIntensity: 0.6,
+    bloomStrengthVisual: 0.5,
+    glowIntensity: currentSignature.glowIntensity,
+    coreJitter: currentSignature.coreJitter,
+    zoneFocus: currentSignature.zoneFocus,
+    manualPulseValue: 0,
+    ramPulseMult: 1.0,
+    reducedMotion: prefersReducedMotion,
+    enablePerimeterLightOverride: undefined,
+  };
+
   // Viewport-aware reactor scale helper: increases displayed reactor scale by ~10% (8-12% target)
   // when viewport dimensions allow, while enforcing safe clearance from bottom dock, top bar, and side edges
   // (including narrow portrait/mobile viewports where width is the limiting dimension).
@@ -511,7 +569,7 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     // Active reactor theme color
     const activeColor = materials.currentColor;
 
-    const rawAudio = getAudioTargets ? getAudioTargets() : { bassTarget: 0, midTarget: 0, trebleTarget: 0, currentAudioTarget: 0 };
+    const rawAudio = getAudioTargets ? getAudioTargets() : reusableFallbackAudio;
     const envelope = energyIllumination.stepAudioEnvelope(
       delta,
       rawAudio,
@@ -522,18 +580,16 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     smoothTreble = envelope.smoothTreble;
     smoothTotal = envelope.smoothTotal;
 
-    const smoothedBands: AudioBands = {
-      bass: smoothBass,
-      mid: smoothMid,
-      treble: smoothTreble,
-      total: smoothTotal,
-    };
+    reusableSmoothedBands.bass = smoothBass;
+    reusableSmoothedBands.mid = smoothMid;
+    reusableSmoothedBands.treble = smoothTreble;
+    reusableSmoothedBands.total = smoothTotal;
 
     const targetProps = computeReactorVisualTargets(
       state,
       settingsStore.reactorPower,
       settingsStore.reactorSpeed,
-      smoothedBands,
+      reusableSmoothedBands,
       getIntensity()
     );
 
@@ -761,15 +817,15 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
         const bass = smoothBass || 0;
         const mid = smoothMid || 0;
         const treble = smoothTreble || 0;
-        const bandValues = use3Band ? [bass, mid, treble] : [smoothTotal, smoothTotal, smoothTotal];
         const innerBaseIntensity = (0.54 + perimeterLightComp + smoothTotal * 0.30 + manualPulseValue * 0.22) * stageTrench * bloomOffEmissiveBoost;
         const freqMultiplier = 0.32 * stageTrench * bloomOffEmissiveBoost;
         for (let idx = 0; idx < 3; idx++) {
           const tube = innerEdgeTubes[idx];
           if (tube?.material instanceof THREE.MeshStandardMaterial) {
+            const bandVal = !use3Band ? smoothTotal : idx === 0 ? bass : idx === 1 ? mid : treble;
             tube.material.color.copy(tempTrenchColor);
             tube.material.emissive.copy(activeColor);
-            tube.material.emissiveIntensity = innerBaseIntensity + (bandValues[idx] || 0) * freqMultiplier;
+            tube.material.emissiveIntensity = innerBaseIntensity + (bandVal || 0) * freqMultiplier;
           }
         }
       } catch (err) {
@@ -1235,24 +1291,22 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     }
 
     // 12. 3-Layer Dynamic Particle Flow & Magnetic Capture (450 Particle Pool)
-    const particleStep = particleFlow.updateFrame(delta, {
-      elapsedTime,
-      state,
-      voiceState,
-      envelope,
-      particleDensity: pDensity,
-      coreCenterWorld: {
-        x: geometry.reactorGroup.position.x,
-        y: geometry.reactorGroup.position.y,
-      },
-      reducedMotion: prefersReducedMotion,
-      accentColor: activeColor,
-      particleIntensity: currentVisuals.particleIntensity,
-      signatureEmission: currentSignature.particleEmission,
-      signatureParticleFocus: currentSignature.zoneFocus.particles,
-      stageRings,
-      useLegacyBudget: diagFlags.useLegacyParticleBudget,
-    });
+    reusableCoreCenterWorld.x = geometry.reactorGroup.position.x;
+    reusableCoreCenterWorld.y = geometry.reactorGroup.position.y;
+    reusableParticleFlowInput.elapsedTime = elapsedTime;
+    reusableParticleFlowInput.state = state;
+    reusableParticleFlowInput.voiceState = voiceState;
+    reusableParticleFlowInput.envelope = envelope;
+    reusableParticleFlowInput.particleDensity = pDensity;
+    reusableParticleFlowInput.coreCenterWorld = reusableCoreCenterWorld;
+    reusableParticleFlowInput.reducedMotion = prefersReducedMotion;
+    reusableParticleFlowInput.accentColor = activeColor;
+    reusableParticleFlowInput.particleIntensity = currentVisuals.particleIntensity;
+    reusableParticleFlowInput.signatureEmission = currentSignature.particleEmission;
+    reusableParticleFlowInput.signatureParticleFocus = currentSignature.zoneFocus.particles;
+    reusableParticleFlowInput.stageRings = stageRings;
+    reusableParticleFlowInput.useLegacyBudget = diagFlags.useLegacyParticleBudget;
+    const particleStep = particleFlow.updateFrame(delta, reusableParticleFlowInput);
 
     // 13. Reactor Energy Illumination, Reservoir, Volumetric Rays, Plasma & Bloom
     const ramPulseMult = computeRamGlowPulse(ramUsage, elapsedTime);
@@ -1262,28 +1316,27 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
         ? true
         : undefined;
 
-    energyIllumination.updateEnergy(delta, {
-      elapsedTime,
-      state,
-      envelope,
-      absorbedEnergy: particleStep.absorbedEnergy,
-      effectiveConfig: gfx,
-      isGlowActive,
-      masterGlow,
-      stageCenter,
-      stageTrench,
-      stageRings,
-      stageOuter,
-      coreIntensity: currentVisuals.coreIntensity,
-      bloomStrengthVisual: currentVisuals.bloomStrength,
-      glowIntensity: currentSignature.glowIntensity,
-      coreJitter: currentSignature.coreJitter,
-      zoneFocus: currentSignature.zoneFocus,
-      manualPulseValue,
-      ramPulseMult,
-      reducedMotion: prefersReducedMotion,
-      enablePerimeterLightOverride: perimeterOverride,
-    });
+    reusableEnergyFrameInput.elapsedTime = elapsedTime;
+    reusableEnergyFrameInput.state = state;
+    reusableEnergyFrameInput.envelope = envelope;
+    reusableEnergyFrameInput.absorbedEnergy = particleStep.absorbedEnergy;
+    reusableEnergyFrameInput.effectiveConfig = gfx;
+    reusableEnergyFrameInput.isGlowActive = isGlowActive;
+    reusableEnergyFrameInput.masterGlow = masterGlow;
+    reusableEnergyFrameInput.stageCenter = stageCenter;
+    reusableEnergyFrameInput.stageTrench = stageTrench;
+    reusableEnergyFrameInput.stageRings = stageRings;
+    reusableEnergyFrameInput.stageOuter = stageOuter;
+    reusableEnergyFrameInput.coreIntensity = currentVisuals.coreIntensity;
+    reusableEnergyFrameInput.bloomStrengthVisual = currentVisuals.bloomStrength;
+    reusableEnergyFrameInput.glowIntensity = currentSignature.glowIntensity;
+    reusableEnergyFrameInput.coreJitter = currentSignature.coreJitter;
+    reusableEnergyFrameInput.zoneFocus = currentSignature.zoneFocus;
+    reusableEnergyFrameInput.manualPulseValue = manualPulseValue;
+    reusableEnergyFrameInput.ramPulseMult = ramPulseMult;
+    reusableEnergyFrameInput.reducedMotion = prefersReducedMotion;
+    reusableEnergyFrameInput.enablePerimeterLightOverride = perimeterOverride;
+    energyIllumination.updateEnergy(delta, reusableEnergyFrameInput);
 
     // 14. Telemetry 2 Hz periodic sample (audioEnvelope & effectiveGlow post-modulation)
     if (elapsedTime - lastTelemetry2HzTime >= 0.5) {
