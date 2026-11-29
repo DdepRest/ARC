@@ -358,14 +358,16 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
       expect(mats.opticGlass.opacity).toBeCloseTo(0.14, 4);
     }
 
-    // Verify STUDIO_LIGHT_PRESETS ARC-062 values and createReactorLighting() parity
-    expect(STUDIO_LIGHT_PRESETS.key.intensity).toEqual({ eco: 1.32, standard: 1.50, shadowed: 1.62 });
-    expect(STUDIO_LIGHT_PRESETS.topSpot.intensity).toEqual({ eco: 0.34, standard: 0.46, shadowed: 0.54 });
+    // Verify STUDIO_LIGHT_PRESETS ARC-063 Stage 1 values and createReactorLighting() parity
+    expect(STUDIO_LIGHT_PRESETS.key.intensity).toEqual({ eco: 1.78, standard: 2.02, shadowed: 2.18 });
+    expect(STUDIO_LIGHT_PRESETS.topSpot.intensity).toEqual({ eco: 0.52, standard: 0.68, shadowed: 0.78 });
+    expect(STUDIO_LIGHT_PRESETS.neutralRim.intensity).toEqual({ eco: 0.55, standard: 0.78, shadowed: 0.92 });
     const scene = new THREE.Scene();
     const lighting = createReactorLighting(scene, 0xff2222);
-    expect(lighting.hemiLight.groundColor.getHex()).toBe(0x160a0d);
+    expect(lighting.hemiLight.groundColor.getHex()).toBe(0x161a24);
     expect(lighting.keyLight.intensity).toBe(STUDIO_LIGHT_PRESETS.key.intensity.standard);
     expect(lighting.topSpot.intensity).toBe(STUDIO_LIGHT_PRESETS.topSpot.intensity.standard);
+    expect(lighting.neutralRimLight.intensity).toBe(STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard);
 
     const mockRenderer = {
       shadowMap: { enabled: false, type: THREE.PCFSoftShadowMap, needsUpdate: false },
@@ -374,14 +376,17 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
     lighting.applyGraphicsConfig(GRAPHICS_PRESETS.Eco, mockRenderer, null);
     expect(lighting.keyLight.intensity).toBe(STUDIO_LIGHT_PRESETS.key.intensity.eco);
     expect(lighting.topSpot.intensity).toBe(STUDIO_LIGHT_PRESETS.topSpot.intensity.eco);
+    expect(lighting.neutralRimLight.intensity).toBe(STUDIO_LIGHT_PRESETS.neutralRim.intensity.eco);
 
     lighting.applyGraphicsConfig(GRAPHICS_PRESETS.Balanced, mockRenderer, null);
     expect(lighting.keyLight.intensity).toBe(STUDIO_LIGHT_PRESETS.key.intensity.standard);
     expect(lighting.topSpot.intensity).toBe(STUDIO_LIGHT_PRESETS.topSpot.intensity.standard);
+    expect(lighting.neutralRimLight.intensity).toBe(STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard);
 
     lighting.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, mockRenderer, null);
     expect(lighting.keyLight.intensity).toBe(STUDIO_LIGHT_PRESETS.key.intensity.shadowed);
     expect(lighting.topSpot.intensity).toBe(STUDIO_LIGHT_PRESETS.topSpot.intensity.shadowed);
+    expect(lighting.neutralRimLight.intensity).toBe(STUDIO_LIGHT_PRESETS.neutralRim.intensity.shadowed);
 
     mats.dispose();
     registry.disposeAll();

@@ -163,14 +163,18 @@ describe("ARC-062 — Reactor Lighting & Optical Clarity Recalibration", () => {
   it("2. enforces restrained monotonic direct studio lighting across Eco, Balanced, and Cinematic", () => {
     expect(STUDIO_LIGHT_PRESETS.key.intensity.eco).toBeLessThan(STUDIO_LIGHT_PRESETS.key.intensity.standard);
     expect(STUDIO_LIGHT_PRESETS.key.intensity.standard).toBeLessThan(STUDIO_LIGHT_PRESETS.key.intensity.shadowed);
-    expect(STUDIO_LIGHT_PRESETS.key.intensity.shadowed).toBeLessThanOrEqual(1.70);
+    expect(STUDIO_LIGHT_PRESETS.key.intensity.shadowed).toBeLessThanOrEqual(2.25);
 
     expect(STUDIO_LIGHT_PRESETS.topSpot.intensity.eco).toBeLessThan(STUDIO_LIGHT_PRESETS.topSpot.intensity.standard);
     expect(STUDIO_LIGHT_PRESETS.topSpot.intensity.standard).toBeLessThan(STUDIO_LIGHT_PRESETS.topSpot.intensity.shadowed);
-    expect(STUDIO_LIGHT_PRESETS.topSpot.intensity.shadowed).toBeLessThanOrEqual(0.60);
+    expect(STUDIO_LIGHT_PRESETS.topSpot.intensity.shadowed).toBeLessThanOrEqual(0.85);
 
-    expect(STUDIO_LIGHT_PRESETS.fill.intensity.shadowed).toBeLessThanOrEqual(0.58);
-    expect(STUDIO_LIGHT_PRESETS.hemi.intensity.shadowed).toBeLessThanOrEqual(0.35);
+    expect(STUDIO_LIGHT_PRESETS.neutralRim.intensity.eco).toBeLessThan(STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard);
+    expect(STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard).toBeLessThan(STUDIO_LIGHT_PRESETS.neutralRim.intensity.shadowed);
+    expect(STUDIO_LIGHT_PRESETS.neutralRim.intensity.shadowed).toBeLessThanOrEqual(0.95);
+
+    expect(STUDIO_LIGHT_PRESETS.fill.intensity.shadowed).toBeLessThanOrEqual(0.75);
+    expect(STUDIO_LIGHT_PRESETS.hemi.intensity.shadowed).toBeLessThanOrEqual(0.40);
   });
 
   it("3. recalibrates metallic PBR maps to industrial satin ranges with locked envMapIntensity and optical glass contract", () => {

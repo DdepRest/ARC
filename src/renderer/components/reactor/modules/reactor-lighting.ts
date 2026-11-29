@@ -10,6 +10,7 @@ export interface ReactorLighting {
   keyLight: THREE.DirectionalLight;
   fillLight: THREE.DirectionalLight;
   topSpot: THREE.DirectionalLight;
+  neutralRimLight: THREE.DirectionalLight;
   rimLight: THREE.PointLight;
   coreLight: THREE.PointLight;
   innerChamberLight: THREE.PointLight;
@@ -30,24 +31,30 @@ export interface ReactorLighting {
  */
 export const STUDIO_LIGHT_PRESETS = {
   hemi: {
-    skyColor: 0xb8c0ce,
-    groundColor: 0x160a0d,
-    intensity: { eco: 0.24, standard: 0.28, shadowed: 0.30 },
+    skyColor: 0xcbd3e0,
+    groundColor: 0x161a24,
+    intensity: { eco: 0.32, standard: 0.36, shadowed: 0.38 },
   },
   key: {
-    color: 0xf2eee8,
+    color: 0xf7f5f2,
     position: [-11.5, 13.5, 16.5] as const,
-    intensity: { eco: 1.32, standard: 1.50, shadowed: 1.62 },
+    intensity: { eco: 1.78, standard: 2.02, shadowed: 2.18 },
   },
   fill: {
-    color: 0xc4cbd6,
+    color: 0xd2d8e2,
     position: [13.0, -10.5, 14.5] as const,
-    intensity: { eco: 0.42, standard: 0.48, contact: 0.46, shadowed: 0.52 },
+    intensity: { eco: 0.58, standard: 0.66, contact: 0.63, shadowed: 0.70 },
   },
   topSpot: {
-    color: 0xe0e5ee,
+    color: 0xe8edf5,
     position: [1.4, 16.5, 10.8] as const,
-    intensity: { eco: 0.34, standard: 0.46, shadowed: 0.54 },
+    intensity: { eco: 0.52, standard: 0.68, shadowed: 0.78 },
+  },
+  neutralRim: {
+    color: 0xdbe3f0,
+    position: [11.0, 9.5, -13.5] as const,
+    target: [0, 0, 0] as const,
+    intensity: { eco: 0.55, standard: 0.78, shadowed: 0.92 },
   },
 } as const;
 
@@ -114,6 +121,17 @@ export function createReactorLighting(
   topSpot.position.set(...STUDIO_LIGHT_PRESETS.topSpot.position);
   topSpot.castShadow = false;
   scene.add(topSpot);
+
+  // Dedicated cool-neutral back-edge rim light separating outer metallic arcs & clamps without frontal wash
+  const neutralRimLight = new THREE.DirectionalLight(
+    STUDIO_LIGHT_PRESETS.neutralRim.color,
+    STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard
+  );
+  neutralRimLight.position.set(...STUDIO_LIGHT_PRESETS.neutralRim.position);
+  neutralRimLight.target.position.set(...STUDIO_LIGHT_PRESETS.neutralRim.target);
+  neutralRimLight.castShadow = false;
+  scene.add(neutralRimLight);
+  scene.add(neutralRimLight.target);
 
   // C. Controlled Back-Rim Light separating outer silhouette and internal turbine layers from deep black space
   const rimLight = new THREE.PointLight(initialColorHex, 0.0, 15.5, 2.0);
@@ -209,6 +227,13 @@ export function createReactorLighting(
         ? STUDIO_LIGHT_PRESETS.topSpot.intensity.shadowed
         : STUDIO_LIGHT_PRESETS.topSpot.intensity.standard;
 
+    neutralRimLight.visible = true;
+    neutralRimLight.intensity = isEco
+      ? STUDIO_LIGHT_PRESETS.neutralRim.intensity.eco
+      : isShadowed
+        ? STUDIO_LIGHT_PRESETS.neutralRim.intensity.shadowed
+        : STUDIO_LIGHT_PRESETS.neutralRim.intensity.standard;
+
     const showRectArea = config.dynamicPointLights === 'full' && !caps?.isSoftwareGl;
     for (const rl of trenchRectLights) {
       rl.visible = showRectArea;
@@ -229,6 +254,7 @@ export function createReactorLighting(
       keyLight,
       fillLight,
       topSpot,
+      neutralRimLight,
       rimLight,
       coreLight,
       innerChamberLight,
@@ -240,6 +266,7 @@ export function createReactorLighting(
     }
     keyLight.target?.parent?.remove(keyLight.target);
     topSpot.target?.parent?.remove(topSpot.target);
+    neutralRimLight.target?.parent?.remove(neutralRimLight.target);
     trenchLights.length = 0;
   };
 
@@ -248,6 +275,7 @@ export function createReactorLighting(
     keyLight,
     fillLight,
     topSpot,
+    neutralRimLight,
     rimLight,
     coreLight,
     innerChamberLight,

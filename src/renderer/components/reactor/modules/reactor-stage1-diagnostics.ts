@@ -3,6 +3,7 @@ import type { ReactorMaterials } from './reactor-materials';
 import type { ReactorLighting } from './reactor-lighting';
 import type { ReactorPostFX } from './reactor-postfx';
 import type { ReactorTextureRegistry } from './reactor-texture-registry';
+import { createNeutralOnlyLightingHelper } from './reactor-neutral-only-diagnostic';
 
 export type Stage1ViewPreset = 'default' | 'front' | 'oblique' | 'chamber' | 'materials';
 
@@ -24,15 +25,17 @@ export interface Stage1DiagnosticsDeps {
 
 export interface Stage1DiagnosticsController {
   applyPostUpdateAndRender: () => void;
+  setNeutralOnlyLightingMode: (enabled: boolean) => boolean;
   dispose: () => void;
 }
 
 export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1DiagnosticsController {
-  const { scene, camera, renderer, materials, postfx, textureRegistry } = deps;
+  const { scene, camera, renderer, materials, lighting, postfx, textureRegistry } = deps;
 
   let activeView: Stage1ViewPreset = 'default';
   let bloomOverride: boolean | null = null;
   let neutralStudioEnabled = false;
+  let neutralOnlyLightingEnabled = false;
   let swatchesVisible = false;
 
   let studioRig: THREE.Group | null = null;
@@ -41,6 +44,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
 
   const savedLightIntensities = new Map<THREE.Light, number>();
   const savedEmissives = new Map<THREE.MeshStandardMaterial, number>();
+  const neutralOnlyHelper = createNeutralOnlyLightingHelper(scene, lighting, postfx);
 
   const ensureStudioRig = () => {
     if (studioRig) return studioRig;
@@ -164,6 +168,8 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     });
     savedEmissives.clear();
 
+    neutralOnlyHelper.restore();
+
     if (studioRig?.parent) scene.remove(studioRig);
     if (swatchStrip?.parent) scene.remove(swatchStrip);
     if (savedBackground !== null) {
@@ -173,12 +179,18 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
   };
 
   const applyPostUpdateAndRender = () => {
-    const needsOverride = activeView !== 'default' || bloomOverride !== null || neutralStudioEnabled;
+    const needsOverride =
+      activeView !== 'default' ||
+      bloomOverride !== null ||
+      neutralStudioEnabled ||
+      neutralOnlyLightingEnabled;
     if (!needsOverride) return;
 
     applyCameraPreset();
     if (neutralStudioEnabled) {
       applyNeutralLightingState();
+    } else if (neutralOnlyLightingEnabled) {
+      neutralOnlyHelper.apply();
     }
 
     if (bloomOverride !== null) {
@@ -186,7 +198,7 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
       if (!bloomOverride) {
         postfx.bloomPass.strength = 0;
       }
-    } else if (neutralStudioEnabled) {
+    } else if (neutralStudioEnabled || neutralOnlyLightingEnabled) {
       postfx.bloomPass.enabled = false;
       postfx.bloomPass.strength = 0;
     }
@@ -278,6 +290,22 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     };
   };
 
+  const setNeutralOnlyLightingMode = (enabled: boolean): boolean => {
+    neutralOnlyLightingEnabled = enabled;
+    if (enabled) {
+      if (neutralStudioEnabled) {
+        neutralStudioEnabled = false;
+        restoreNeutralLightingState();
+      }
+      neutralOnlyHelper.apply();
+      applyPostUpdateAndRender();
+    } else {
+      restoreNeutralLightingState();
+      postfx.composer.render();
+    }
+    return neutralOnlyLightingEnabled;
+  };
+
   if (typeof window !== 'undefined' && import.meta.env?.DEV) {
     (window as any).__reactorStage1Debug = {
       setView: (preset: Stage1ViewPreset) => {
@@ -292,6 +320,10 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
         return bloomOverride;
       },
       setNeutralStudioMode: (enabled: boolean, showSwatches = true) => {
+        if (enabled && neutralOnlyLightingEnabled) {
+          neutralOnlyLightingEnabled = false;
+          restoreNeutralLightingState();
+        }
         neutralStudioEnabled = enabled;
         swatchesVisible = showSwatches;
         if (enabled) {
@@ -307,11 +339,13 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
         }
         return { neutralStudioEnabled, swatchesVisible };
       },
+      setNeutralOnlyLightingMode,
       getSceneStats,
       reset: () => {
         activeView = 'default';
         bloomOverride = null;
         neutralStudioEnabled = false;
+        neutralOnlyLightingEnabled = false;
         swatchesVisible = false;
         restoreNeutralLightingState();
         applyCameraPreset();
@@ -321,6 +355,8 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
   }
 
   const dispose = () => {
+    neutralStudioEnabled = false;
+    neutralOnlyLightingEnabled = false;
     restoreNeutralLightingState();
     if (swatchStrip) {
       const disposedGeos = new Set<THREE.BufferGeometry>();
@@ -338,5 +374,5 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     }
   };
 
-  return { applyPostUpdateAndRender, dispose };
+  return { applyPostUpdateAndRender, setNeutralOnlyLightingMode, dispose };
 }
