@@ -130,7 +130,7 @@ export function evaluatePoissonDenoiseWeight(params: PoissonDenoiseWeightInput):
 
 export function mapBloomRadius(uiRadius: number): number {
   const clamped = Math.max(0.2, Math.min(0.8, uiRadius));
-  return 0.16 + ((clamped - 0.2) / 0.6) * 0.12;
+  return 0.10 + ((clamped - 0.2) / 0.6) * 0.10;
 }
 
 /**

@@ -4,7 +4,10 @@ import {
   ReactorTextureRegistry,
   type ReactorPbrTextureBundle,
 } from './reactor-texture-registry';
-import { createReactorMaterials } from './reactor-materials';
+import {
+  BASE_ENV_MAP_INTENSITY,
+  createReactorMaterials,
+} from './reactor-materials';
 import {
   createReactorLighting,
   STUDIO_LIGHT_PRESETS,
@@ -161,7 +164,7 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
     expect(mats.darkCeramic.metalness).toBeCloseTo(0.03, 4);
     expect(mats.copperWinding.metalness).toBeCloseTo(0.91, 4);
     expect(mats.singularityFacetedMat.metalness).toBeCloseTo(0.94, 4);
-    expect(mats.singularityFacetedMat.roughness).toBeCloseTo(0.19, 4);
+    expect(mats.singularityFacetedMat.roughness).toBeCloseTo(0.30, 4);
     expect(mats.neonTubeMat.metalness).toBeCloseTo(0.26, 4);
     expect(mats.neonTubeMat.roughness).toBeCloseTo(0.13, 4);
     expect(mats.coreDiodeMat.metalness).toBeCloseTo(0.28, 4);
@@ -285,24 +288,24 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
     const carbonRough = measureLinearScalarMapStats(bundle.carbon.roughness);
     const ceramicRough = measureLinearScalarMapStats(bundle.ceramic.roughness);
 
-    expect(titaniumRough.min).toBeGreaterThanOrEqual(0.17);
-    expect(titaniumRough.max).toBeLessThanOrEqual(0.27);
-    expect(gunmetalRough.min).toBeGreaterThanOrEqual(0.20);
-    expect(gunmetalRough.max).toBeLessThanOrEqual(0.29);
-    expect(copperRough.min).toBeGreaterThanOrEqual(0.20);
-    expect(copperRough.max).toBeLessThanOrEqual(0.31);
-    expect(heatTintedRough.min).toBeGreaterThanOrEqual(0.26);
-    expect(heatTintedRough.max).toBeLessThanOrEqual(0.34);
-    expect(anodizedRough.min).toBeGreaterThanOrEqual(0.29);
-    expect(anodizedRough.max).toBeLessThanOrEqual(0.35);
+    expect(titaniumRough.min).toBeGreaterThanOrEqual(0.26);
+    expect(titaniumRough.max).toBeLessThanOrEqual(0.36);
+    expect(gunmetalRough.min).toBeGreaterThanOrEqual(0.31);
+    expect(gunmetalRough.max).toBeLessThanOrEqual(0.41);
+    expect(copperRough.min).toBeGreaterThanOrEqual(0.32);
+    expect(copperRough.max).toBeLessThanOrEqual(0.42);
+    expect(heatTintedRough.min).toBeGreaterThanOrEqual(0.37);
+    expect(heatTintedRough.max).toBeLessThanOrEqual(0.45);
+    expect(anodizedRough.min).toBeGreaterThanOrEqual(0.41);
+    expect(anodizedRough.max).toBeLessThanOrEqual(0.49);
     expect(carbonRough.min).toBeGreaterThanOrEqual(0.51);
     expect(carbonRough.max).toBeLessThanOrEqual(0.65);
     expect(ceramicRough.min).toBeGreaterThanOrEqual(0.82);
     expect(ceramicRough.max).toBeLessThanOrEqual(0.94);
 
-    // Strict 7-class effective roughness ordering + separate optical glass class (0.06, no roughnessMap)
+    // Strict 7-class effective roughness ordering + separate optical glass class (0.08, no roughnessMap)
     expect(mats.opticGlass.roughnessMap).toBeNull();
-    expect(mats.opticGlass.roughness).toBeCloseTo(0.06, 4);
+    expect(mats.opticGlass.roughness).toBeCloseTo(0.08, 4);
     expect(titaniumRough.mean).toBeLessThan(gunmetalRough.mean);
     expect(gunmetalRough.mean).toBeLessThan(copperRough.mean);
     expect(copperRough.mean).toBeLessThan(heatTintedRough.mean);
@@ -324,43 +327,43 @@ describe('ARC-055 — Black Aerospace Readability, Structural Depth & Optical Gl
     expect(mats.opticGlass.transmission).toBe(0);
     expect(mats.opticGlass.premultipliedAlpha).toBe(true);
     expect(mats.opticGlass.depthWrite).toBe(false);
-    expect(mats.opticGlass.reflectivity).toBeCloseTo(0.94, 4);
+    expect(mats.opticGlass.reflectivity).toBeCloseTo(0.72, 4);
     expect(mats.opticGlass.ior).toBeGreaterThanOrEqual(1.64);
-    expect(mats.opticGlass.roughness).toBeCloseTo(0.06, 4);
-    expect(mats.opticGlass.clearcoatRoughness).toBeCloseTo(0.03, 4);
+    expect(mats.opticGlass.roughness).toBeCloseTo(0.08, 4);
+    expect(mats.opticGlass.clearcoatRoughness).toBeCloseTo(0.08, 4);
     expect(mats.opticGlass.customProgramCacheKey()).toBe('arc-optic-glass-fresnel-v1');
 
     const shaderStub = { fragmentShader: THREE.ShaderLib.physical.fragmentShader } as any;
     mats.opticGlass.onBeforeCompile(shaderStub, {} as any);
-    expect(shaderStub.fragmentShader).toContain('pow( 1.0 - arcDotNV, 1.70 )');
+    expect(shaderStub.fragmentShader).toContain('pow( 1.0 - arcDotNV, 2.50 )');
     expect(shaderStub.fragmentShader).not.toContain('#include <premultiplied_alpha_fragment>');
 
     // Verify envMapIntensity scaling across Eco, Balanced, Cinematic
     for (const preset of [GRAPHICS_PRESETS.Eco, GRAPHICS_PRESETS.Balanced, GRAPHICS_PRESETS.Cinematic]) {
       mats.applyGraphicsConfig(preset, null);
       const gain = Math.max(0.4, Math.min(2.0, preset.envMapIntensity / 100));
-      expect(mats.anodizedBlack.envMapIntensity).toBeCloseTo(1.32 * gain, 4);
-      expect(mats.brushedTitanium.envMapIntensity).toBeCloseTo(1.66 * gain, 4);
-      expect(mats.ringFrameMat.envMapIntensity).toBeCloseTo(1.48 * gain, 4);
-      expect(mats.darkCarbon.envMapIntensity).toBeCloseTo(0.68 * gain, 4);
-      expect(mats.darkCeramic.envMapIntensity).toBeCloseTo(0.22 * gain, 4);
-      expect(mats.copperWinding.envMapIntensity).toBeCloseTo(1.44 * gain, 4);
-      expect(mats.heatTintedMetal.envMapIntensity).toBeCloseTo(1.36 * gain, 4);
-      expect(mats.opticGlass.envMapIntensity).toBeCloseTo(1.75 * gain, 4);
-      expect(mats.outerGlassRingMat.envMapIntensity).toBeCloseTo(1.05 * gain, 4);
-      expect(mats.singularityFacetedMat.envMapIntensity).toBeCloseTo(1.52 * gain, 4);
-      expect(mats.neonTubeMat.envMapIntensity).toBeCloseTo(1.18 * gain, 4);
-      expect(mats.coreDiodeMat.envMapIntensity).toBeCloseTo(1.22 * gain, 4);
+      expect(mats.anodizedBlack.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.anodizedBlack * gain, 4);
+      expect(mats.brushedTitanium.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.brushedTitanium * gain, 4);
+      expect(mats.ringFrameMat.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.ringFrameMat * gain, 4);
+      expect(mats.darkCarbon.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.darkCarbon * gain, 4);
+      expect(mats.darkCeramic.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.darkCeramic * gain, 4);
+      expect(mats.copperWinding.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.copperWinding * gain, 4);
+      expect(mats.heatTintedMetal.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.heatTintedMetal * gain, 4);
+      expect(mats.opticGlass.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.opticGlass * gain, 4);
+      expect(mats.outerGlassRingMat.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.outerGlassRingMat * gain, 4);
+      expect(mats.singularityFacetedMat.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.singularityFacetedMat * gain, 4);
+      expect(mats.neonTubeMat.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.neonTubeMat * gain, 4);
+      expect(mats.coreDiodeMat.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.coreDiodeMat * gain, 4);
       expect(mats.opticGlass.transmission).toBe(0);
-      expect(mats.opticGlass.opacity).toBeCloseTo(0.16, 4);
+      expect(mats.opticGlass.opacity).toBeCloseTo(0.14, 4);
     }
 
-    // Verify STUDIO_LIGHT_PRESETS ARC-060 values and createReactorLighting() parity
-    expect(STUDIO_LIGHT_PRESETS.key.intensity).toEqual({ eco: 2.08, standard: 2.42, shadowed: 2.58 });
-    expect(STUDIO_LIGHT_PRESETS.topSpot.intensity).toEqual({ eco: 0.64, standard: 0.94, shadowed: 1.04 });
+    // Verify STUDIO_LIGHT_PRESETS ARC-062 values and createReactorLighting() parity
+    expect(STUDIO_LIGHT_PRESETS.key.intensity).toEqual({ eco: 1.32, standard: 1.50, shadowed: 1.62 });
+    expect(STUDIO_LIGHT_PRESETS.topSpot.intensity).toEqual({ eco: 0.34, standard: 0.46, shadowed: 0.54 });
     const scene = new THREE.Scene();
     const lighting = createReactorLighting(scene, 0xff2222);
-    expect(lighting.hemiLight.groundColor.getHex()).toBe(0x131720);
+    expect(lighting.hemiLight.groundColor.getHex()).toBe(0x160a0d);
     expect(lighting.keyLight.intensity).toBe(STUDIO_LIGHT_PRESETS.key.intensity.standard);
     expect(lighting.topSpot.intensity).toBe(STUDIO_LIGHT_PRESETS.topSpot.intensity.standard);
 

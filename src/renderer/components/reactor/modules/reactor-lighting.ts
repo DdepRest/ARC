@@ -30,24 +30,24 @@ export interface ReactorLighting {
  */
 export const STUDIO_LIGHT_PRESETS = {
   hemi: {
-    skyColor: 0xd8dee8,
-    groundColor: 0x131720,
-    intensity: { eco: 0.38, standard: 0.43, shadowed: 0.45 },
+    skyColor: 0xb8c0ce,
+    groundColor: 0x160a0d,
+    intensity: { eco: 0.24, standard: 0.28, shadowed: 0.30 },
   },
   key: {
-    color: 0xfdfaf5,
+    color: 0xf2eee8,
     position: [-11.5, 13.5, 16.5] as const,
-    intensity: { eco: 2.08, standard: 2.42, shadowed: 2.58 },
+    intensity: { eco: 1.32, standard: 1.50, shadowed: 1.62 },
   },
   fill: {
-    color: 0xd8dde6,
+    color: 0xc4cbd6,
     position: [13.0, -10.5, 14.5] as const,
-    intensity: { eco: 0.72, standard: 0.82, contact: 0.78, shadowed: 0.86 },
+    intensity: { eco: 0.42, standard: 0.48, contact: 0.46, shadowed: 0.52 },
   },
   topSpot: {
-    color: 0xf4f6fa,
+    color: 0xe0e5ee,
     position: [1.4, 16.5, 10.8] as const,
-    intensity: { eco: 0.64, standard: 0.94, shadowed: 1.04 },
+    intensity: { eco: 0.34, standard: 0.46, shadowed: 0.54 },
   },
 } as const;
 

@@ -5,6 +5,7 @@ import type { ReactorLighting } from './reactor-lighting';
 import type { ReactorPostFX } from './reactor-postfx';
 import type { ZoneFocusMultipliers } from './reactor-signatures';
 import { exponentialSmooth } from '../reactorMetrics';
+import { mapBloomRadius } from './reactor-postfx-shaders';
 import {
   updateCoreVolumetricRays,
   type VolumetricRaysUpdateParams,
@@ -314,17 +315,26 @@ export function createReactorEnergyIlluminationController(params: {
     reusableVolumetricRaysParams.midLevel = smoothMid;
     updateCoreVolumetricRays(sceneRefs.volumetricRaysMesh, reusableVolumetricRaysParams);
 
-    // 5. Coordinated Profile-Aware Bloom Threshold & Strength
+    // 5. Coordinated Profile-Aware Localized Bloom Threshold, Radius & Strength (ARC-062)
     if (gfx && typeof gfx.bloomThreshold === 'number') {
-      const minThreshold = isEco ? 0.60 : isFull ? 0.52 : Math.max(0.55, 0.58 - reservoir * 0.06);
-      postfx.bloomPass.threshold = Math.max(minThreshold, Math.min(0.85, gfx.bloomThreshold));
+      const minThreshold = isEco
+        ? 0.76
+        : isFull
+          ? Math.max(0.66, 0.70 - reservoir * 0.04)
+          : Math.max(0.70, 0.74 - reservoir * 0.04);
+      postfx.bloomPass.threshold = Math.max(minThreshold, Math.min(0.92, gfx.bloomThreshold));
+    }
+
+    if (gfx && typeof gfx.bloomRadius === 'number') {
+      const maxProfileRadius = isEco ? 0.14 : isFull ? 0.20 : 0.17;
+      postfx.bloomPass.radius = Math.min(maxProfileRadius, mapBloomRadius(gfx.bloomRadius));
     }
 
     const userBloomMult = (gfx ? Math.max(50, Math.min(150, gfx.bloomStrength)) : 100) / 100;
-    const baseProfileStrength = isEco ? 0.20 : isFull ? 0.29 : 0.25;
-    const maxProfileStrength = isEco ? 0.32 : isFull ? 0.48 : 0.44;
+    const baseProfileStrength = isEco ? 0.14 : isFull ? 0.21 : 0.18;
+    const maxProfileStrength = isEco ? 0.23 : isFull ? 0.34 : 0.30;
     let targetBloom =
-      (baseProfileStrength + bloomStrengthVisual * 0.08 + reservoir * 0.09 + smoothTotal * 0.06 + manualPulseValue * 0.06) *
+      (baseProfileStrength + bloomStrengthVisual * 0.06 + reservoir * 0.07 + smoothTotal * 0.05 + manualPulseValue * 0.05) *
       (0.96 + (ramPulseMult - 1.0) * 0.08) *
       masterGlow *
       userBloomMult;
