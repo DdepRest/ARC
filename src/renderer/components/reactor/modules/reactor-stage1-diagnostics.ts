@@ -195,8 +195,9 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
   const setDiagnosticMode = (mode: Stage1DiagnosticMode): Stage1DiagnosticMode => {
     const nextMode: Stage1DiagnosticMode = VALID_DIAGNOSTIC_MODES.has(mode) ? mode : 'production';
 
-    if (nextMode !== 'production' && neutralStudioEnabled) {
+    if (neutralStudioEnabled) {
       neutralStudioEnabled = false;
+      swatchesVisible = false;
       helper.restoreLegacyStudio();
     }
 

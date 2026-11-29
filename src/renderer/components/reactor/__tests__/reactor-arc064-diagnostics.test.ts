@@ -458,4 +458,93 @@ describe("ARC-064 — Stage 1 Diagnostic Isolation & A/B Render Reliability", ()
       (globalThis as any).window = prevWindow;
     }
   });
+
+  it("7. terminates active legacy neutralStudio mode on production transition while preserving orthogonal grayscale", () => {
+    const prevWindow = (globalThis as any).window;
+    const mockWin: Record<string, any> = {};
+    (globalThis as any).window = mockWin;
+
+    try {
+      const h = createTestHarness({ colorGradeEnabled: true, saturation: 1.05 });
+      const { scene, lighting, postfx, materials, colorGradePass, spillLight, diag } = h;
+      const debugApi = mockWin.__reactorStage1Debug;
+
+      const originalBg = new THREE.Color(0x050608);
+      scene.background = originalBg;
+
+      // Case A: Enable legacy neutral studio (with swatches) + orthogonal grayscale, then setDiagnosticMode('production')
+      debugApi.setGrayscaleMode(true);
+      debugApi.setNeutralStudioMode(true, true);
+
+      expect(scene.getObjectByName("arc-stage1-neutral-studio-rig")).toBeDefined();
+      expect(scene.getObjectByName("arc-stage1-material-swatches")).toBeDefined();
+      expect(scene.background).not.toBe(originalBg);
+      expect(lighting.keyLight.intensity).toBe(0);
+      expect(lighting.coreLight.intensity).toBe(0);
+      expect(spillLight.intensity).toBe(0);
+      expect(materials.neonTubeMat.emissiveIntensity).toBe(0);
+      expect(postfx.bloomPass.enabled).toBe(false);
+      expect(postfx.bloomPass.strength).toBe(0);
+      expect(debugApi.getDiagnosticMode()).toBe("production");
+
+      // Entering 'production' must still terminate legacy neutral studio even though activeDiagnosticMode is already 'production'
+      expect(debugApi.setDiagnosticMode("production")).toBe("production");
+      expect(debugApi.getDiagnosticMode()).toBe("production");
+      expect(scene.getObjectByName("arc-stage1-neutral-studio-rig")).toBeUndefined();
+      expect(scene.getObjectByName("arc-stage1-material-swatches")).toBeUndefined();
+      expect(scene.background).toBe(originalBg);
+      expect(lighting.keyLight.intensity).toBe(STUDIO_LIGHT_PRESETS.key.intensity.standard);
+      expect(lighting.coreLight.intensity).toBe(1.4);
+      expect(spillLight.intensity).toBe(1.9);
+      expect(materials.neonTubeMat.emissiveIntensity).toBe(1.45);
+      expect(postfx.bloomPass.enabled).toBe(true);
+      expect(postfx.bloomPass.strength).toBe(0.22);
+
+      // Orthogonal grayscale must remain active across the lighting transition
+      expect(debugApi.isGrayscaleMode()).toBe(true);
+      expect(colorGradePass.enabled).toBe(true);
+      expect(colorGradePass.uniforms.uSaturation.value).toBe(0);
+
+      // Subsequent animation frame must NOT re-attach legacy studio rig or swatches
+      diag.applyPostUpdateAndRender();
+      expect(scene.getObjectByName("arc-stage1-neutral-studio-rig")).toBeUndefined();
+      expect(scene.getObjectByName("arc-stage1-material-swatches")).toBeUndefined();
+      expect(scene.background).toBe(originalBg);
+      expect(colorGradePass.uniforms.uSaturation.value).toBe(0);
+
+      // Case B: Repeat using setNeutralOnlyLightingMode(false) while legacy neutral studio is active (with null background)
+      scene.background = null;
+      debugApi.setNeutralStudioMode(true, true);
+      expect(scene.getObjectByName("arc-stage1-neutral-studio-rig")).toBeDefined();
+      expect(scene.getObjectByName("arc-stage1-material-swatches")).toBeDefined();
+      expect(scene.background).not.toBeNull();
+
+      expect(debugApi.setNeutralOnlyLightingMode(false)).toBe(false);
+      expect(debugApi.getDiagnosticMode()).toBe("production");
+      expect(scene.getObjectByName("arc-stage1-neutral-studio-rig")).toBeUndefined();
+      expect(scene.getObjectByName("arc-stage1-material-swatches")).toBeUndefined();
+      expect(scene.background).toBeNull();
+      expect(lighting.keyLight.intensity).toBe(STUDIO_LIGHT_PRESETS.key.intensity.standard);
+      expect(lighting.coreLight.intensity).toBe(1.4);
+      expect(materials.neonTubeMat.emissiveIntensity).toBe(1.45);
+      expect(postfx.bloomPass.enabled).toBe(true);
+      expect(postfx.bloomPass.strength).toBe(0.22);
+      expect(debugApi.isGrayscaleMode()).toBe(true);
+      expect(colorGradePass.uniforms.uSaturation.value).toBe(0);
+
+      // Repeated calls remain idempotent
+      expect(debugApi.setDiagnosticMode("production")).toBe("production");
+      expect(debugApi.setNeutralOnlyLightingMode(false)).toBe(false);
+      expect(scene.background).toBeNull();
+      expect(lighting.keyLight.intensity).toBe(STUDIO_LIGHT_PRESETS.key.intensity.standard);
+      expect(postfx.bloomPass.enabled).toBe(true);
+      expect(postfx.bloomPass.strength).toBe(0.22);
+      expect(debugApi.isGrayscaleMode()).toBe(true);
+
+      h.cleanup();
+      expect(mockWin.__reactorStage1Debug).toBeUndefined();
+    } finally {
+      (globalThis as any).window = prevWindow;
+    }
+  });
 });
