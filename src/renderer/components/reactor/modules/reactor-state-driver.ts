@@ -452,9 +452,12 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     }
   };
 
-  const updateFrame = (delta: number) => {
-    const perfNow = performance.now();
-    const elapsedTime = clock.getElapsedTime();
+  let frameErrorLogged = false;
+
+  const updateFrame = (delta: number): boolean => {
+    try {
+      const perfNow = performance.now();
+      const elapsedTime = clock.getElapsedTime();
     const settingsStore = getSettingsStore();
     const uiStore = getUIStore();
     const systemStore = getSystemStore();
@@ -1358,15 +1361,20 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     }
 
     // 14. Render with WebGL context safety check
-    try {
       const gl = params.renderer?.getContext();
       if (gl && typeof gl.isContextLost === "function" && gl.isContextLost()) {
-        return;
+        return false;
       }
       postfx.composer.render();
       lastFrameExecMs = lastFrameExecMs * 0.7 + (performance.now() - perfNow) * 0.3;
+      frameErrorLogged = false;
+      return true;
     } catch (err) {
-      console.warn("[A.R.C. StateDriver] Render skipped due to WebGL context loss or error:", err);
+      if (!frameErrorLogged) {
+        frameErrorLogged = true;
+        console.warn("[A.R.C. StateDriver] Render skipped due to WebGL context loss or error:", err);
+      }
+      return false;
     }
   };
 

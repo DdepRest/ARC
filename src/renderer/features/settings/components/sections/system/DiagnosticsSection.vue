@@ -242,12 +242,14 @@
           </SettingsRow>
         </SettingsBlock>
       </SettingsGroup>
+
+      <component :is="devDiagComp" v-if="devDiagComp" />
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, defineAsyncComponent, type Component } from 'vue';
 import { useSettingsStore } from '../../../stores/settings.store';
 import { useSystemStore } from '../../../../../stores/system.store';
 import { usePerformanceTest } from '../../../composables/usePerformanceTest';
@@ -261,6 +263,10 @@ import ArcToggle from '../../../../../components/ui/ArcToggle.vue';
 import { Activity, FileText, Download } from 'lucide-vue-next';
 import { buildDbStoragePresentation, type DbEngineStatusInfo } from './storage-db-presentation';
 import { formatBuildIdentity, getRuntimeBuildMetadata, UNKNOWN_BUILD_COMMIT } from '../../../../../../shared/config/build-metadata';
+
+const devDiagComp: Component | null = import.meta.env.DEV
+  ? defineAsyncComponent(() => import('./ReactorDiagnosticsPanel.vue'))
+  : null;
 
 const store = useSettingsStore();
 const systemStore = useSystemStore();

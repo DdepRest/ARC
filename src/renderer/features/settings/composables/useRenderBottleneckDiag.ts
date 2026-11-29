@@ -3,6 +3,11 @@ import { useUIStore } from '../../../stores/ui.store';
 import { useSystemStore } from '../../../stores/system.store';
 import { useSettingsStore } from '../stores/settings.store';
 import type { GraphicsPreset } from '../logic/graphics-presets';
+import {
+  getDiagnosticLockOwner,
+  releaseDiagnosticExecutionLock,
+  tryAcquireDiagnosticExecutionLock,
+} from '../logic/diagnostic-execution-lock';
 
 export type DiagnosticStageMode = 'auto' | 1 | 2 | 3 | 4;
 export type BenchmarkTabMode = 'presets' | 'subsystems';
@@ -222,11 +227,20 @@ export function recordDiagnosticFrameSample(sample: {
   finalizeStageBuffer(mode);
 }
 
-export function setDiagnosticStage(stage: DiagnosticStageMode) {
+export function getActiveBottleneckStage(): DiagnosticStageMode {
+  return activeStage.value;
+}
+
+export function setBottleneckStageInternal(stage: DiagnosticStageMode): void {
   if (activeStage.value !== 'auto' && activeStage.value !== stage) finalizeStageBuffer(activeStage.value);
   activeStage.value = stage;
   stageEnteredAt = performance.now();
   if (stage !== 'auto') stageSampleBuffers[stage] = [];
+}
+
+export function setDiagnosticStage(stage: DiagnosticStageMode) {
+  if (getDiagnosticLockOwner() === 'arc065') return;
+  setBottleneckStageInternal(stage);
 }
 
 function buildCurrentReport(): DiagnosticSweepReport {
@@ -249,7 +263,9 @@ function persistReport() {
 }
 
 export async function runPresetBenchmark(): Promise<DiagnosticSweepReport> {
-  if (isSweepRunning.value) return buildCurrentReport();
+  if (isSweepRunning.value || !tryAcquireDiagnosticExecutionLock('preset-benchmark')) {
+    return buildCurrentReport();
+  }
   const uiStore = useUIStore();
   const settingsStore = useSettingsStore();
   const prevTab = uiStore.activeTab;
@@ -288,6 +304,7 @@ export async function runPresetBenchmark(): Promise<DiagnosticSweepReport> {
     sweepProgressPercent.value = 100;
     sweepRemainingSec.value = 0;
     isSweepRunning.value = false;
+    releaseDiagnosticExecutionLock('preset-benchmark');
 
     const finalReport = buildCurrentReport();
     settingsStore.applyGraphicsPreset(finalReport.recommendedPreset);
@@ -300,7 +317,9 @@ export async function runPresetBenchmark(): Promise<DiagnosticSweepReport> {
 }
 
 export async function runDiagnosticSweep(): Promise<DiagnosticSweepReport> {
-  if (isSweepRunning.value) return buildCurrentReport();
+  if (isSweepRunning.value || !tryAcquireDiagnosticExecutionLock('bottleneck-sweep')) {
+    return buildCurrentReport();
+  }
   const uiStore = useUIStore();
   const settingsStore = useSettingsStore();
   const prevTab = uiStore.activeTab;
@@ -335,8 +354,9 @@ export async function runDiagnosticSweep(): Promise<DiagnosticSweepReport> {
     sweepCurrentStage.value = null;
     sweepProgressPercent.value = 100;
     sweepRemainingSec.value = 0;
-    setDiagnosticStage('auto');
+    setBottleneckStageInternal('auto');
     isSweepRunning.value = false;
+    releaseDiagnosticExecutionLock('bottleneck-sweep');
 
     const finalReport = buildCurrentReport();
     if (settingsStore.graphicsConfig) {

@@ -81,7 +81,7 @@ export function useReactor3D(
   let textureRegistry: ReactorTextureRegistry | null = null;
   let qualityManager: GraphicsQualityManager | null = null;
   let stage1Diagnostics: Stage1DiagnosticsController | null = null;
-  let stateDriver: { updateFrame: (delta: number) => void; triggerPulse: () => void } | null = null;
+  let stateDriver: { updateFrame: (delta: number) => boolean; triggerPulse: () => void } | null = null;
 
   const clock = new THREE.Clock();
 
@@ -191,7 +191,9 @@ export function useReactor3D(
 
   const shouldRenderReactor = () => {
     const docHidden = typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
-    return !docHidden && uiStore.activeTab === 'core' && ecoStore.currentEcoState !== 'hidden' && !ecoStore.isHidden && !isWebglContextLost.value;
+    const hasDiagnosticLease = Boolean(import.meta.env?.DEV && stage1Diagnostics?.isRenderLeaseActive());
+    const tabAllowsRender = uiStore.activeTab === 'core' || hasDiagnosticLease;
+    return !docHidden && tabAllowsRender && ecoStore.currentEcoState !== 'hidden' && !ecoStore.isHidden && !isWebglContextLost.value;
   };
 
   // Page Visibility, Focus & UI state: Stop animation loop on hidden state or minimized window, resume immediately on return
@@ -290,13 +292,17 @@ export function useReactor3D(
       lastFrameTime = time;
     }
 
-    (window as any).__reactorFrameCount = ((window as any).__reactorFrameCount || 0) + 1;
-
     const delta = Math.min(0.1, clock.getDelta());
-    if (stateDriver) {
-      stateDriver.updateFrame(delta);
+    const frameRendered = stateDriver !== null && stateDriver.updateFrame(delta) === true;
+    if (!frameRendered) {
+      return;
     }
-    stage1Diagnostics?.applyPostUpdateAndRender();
+    const diagRendered = stage1Diagnostics
+      ? stage1Diagnostics.applyPostUpdateAndRender() === true
+      : true;
+    if (diagRendered) {
+      (window as any).__reactorFrameCount = ((window as any).__reactorFrameCount || 0) + 1;
+    }
   };
 
   // ==========================================
@@ -443,7 +449,55 @@ export function useReactor3D(
         renderer: caps.rendererName,
         powerPreference: "high-performance",
         capabilities: caps,
-        getEffectiveConfig: () => qualityManager?.getEffectiveConfig() ?? settingsStore.graphicsConfig,
+        getEffectiveConfig: () => (qualityManager ? qualityManager.getEffectiveConfig() : null),
+        getEffectiveRenderScale: () =>
+          qualityManager ? qualityManager.getEffectiveRenderScale() : null,
+        getPixelRatio: () => (renderer ? renderer.getPixelRatio() : null),
+        getAdaptiveOverrides: () =>
+          qualityManager ? qualityManager.getAdaptiveOverrides() : null,
+        getWebglState: () => {
+          if (isWebglContextLost.value) return "lost";
+          const gl = renderer?.getContext?.();
+          if (!gl) return "unavailable";
+          if (typeof gl.isContextLost === "function" && gl.isContextLost()) return "lost";
+          return "available";
+        },
+        getRuntimeDimensions: () => {
+          if (!renderer || !postfx || isWebglContextLost.value) return null;
+          const gl = renderer.getContext?.();
+          if (!gl || (typeof gl.isContextLost === "function" && gl.isContextLost())) {
+            return null;
+          }
+          const drawingBufferWidth = Number(gl.drawingBufferWidth || 0);
+          const drawingBufferHeight = Number(gl.drawingBufferHeight || 0);
+          const canvasWidth = Number(
+            renderer.domElement?.clientWidth || renderer.domElement?.width || 0
+          );
+          const canvasHeight = Number(
+            renderer.domElement?.clientHeight || renderer.domElement?.height || 0
+          );
+          const bloomRes = postfx.bloomPass?.resolution;
+          const bloomTargetWidth = bloomRes ? Math.round(bloomRes.x) : 0;
+          const bloomTargetHeight = bloomRes ? Math.round(bloomRes.y) : 0;
+          if (
+            drawingBufferWidth <= 0 ||
+            drawingBufferHeight <= 0 ||
+            canvasWidth <= 0 ||
+            canvasHeight <= 0 ||
+            bloomTargetWidth <= 0 ||
+            bloomTargetHeight <= 0
+          ) {
+            return null;
+          }
+          return {
+            drawingBufferWidth,
+            drawingBufferHeight,
+            canvasWidth,
+            canvasHeight,
+            bloomTargetWidth,
+            bloomTargetHeight,
+          };
+        },
         getInfo: () => ({
           calls: renderer?.info?.render?.calls ?? 0,
           triangles: renderer?.info?.render?.triangles ?? 0,
@@ -591,6 +645,7 @@ export function useReactor3D(
         lighting,
         postfx,
         textureRegistry,
+        onRenderLeaseChange: () => handleVisibilityChange(),
       });
     }
 

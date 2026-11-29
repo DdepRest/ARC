@@ -30,6 +30,7 @@ export interface GraphicsQualityManager {
   applyBaseConfig: (rawConfig: GraphicsConfig) => void;
   setShowcaseOverride: (active: boolean) => void;
   setAdaptiveOverrides: (overrides: AdaptiveRuntimeOverrides) => void;
+  getAdaptiveOverrides: () => AdaptiveRuntimeOverrides;
   getEffectiveConfig: () => GraphicsConfig;
   getEffectiveRenderScale: () => number;
   dispose: () => void;
@@ -145,7 +146,8 @@ export function createGraphicsQualityManager(params: {
     applyBaseConfig,
     setShowcaseOverride,
     setAdaptiveOverrides,
-    getEffectiveConfig: () => effectiveConfig,
+    getAdaptiveOverrides: () => ({ ...adaptiveOverrides }),
+    getEffectiveConfig: () => cloneGraphicsConfig(effectiveConfig),
     getEffectiveRenderScale: () => postfx.getEffectiveRenderScale(),
     dispose,
   };
