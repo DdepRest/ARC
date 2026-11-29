@@ -8,6 +8,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const ALLOWED_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.html', '.css']);
 
@@ -90,8 +91,8 @@ export function verifyProductionBundleDir(rendererOutDir) {
 }
 
 const isMainExecution =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isMainExecution) {
   const targetDir = path.resolve(process.cwd(), 'out/renderer');
