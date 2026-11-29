@@ -1,8 +1,7 @@
-import * as THREE from 'three';
 import type { ReactorState } from '../../../../shared/types/ui';
 
 export type PulsePattern = 'regular' | 'irregular' | 'audio_reactive';
-
+export type AlarmModulationZone = 'lattice' | 'rings' | 'trench';
 
 export interface DustDriftVector {
   x: number;
@@ -97,34 +96,34 @@ export const STATE_SIGNATURES: Record<string, ReactorSignatureVector> = {
     apertureOpen: 1.3,
   },
   alert: {
-    glowIntensity: 1.6,
-    zoneFocus: { core: 1.5, lattice: 1.0, trench: 1.5, rings: 1.5, particles: 1.0 },
-    runnerSpeed: 0.1,
+    glowIntensity: 1.45,
+    zoneFocus: { core: 1.35, lattice: 0.90, trench: 1.25, rings: 1.20, particles: 0.65 },
+    runnerSpeed: 0.45,
     runnerDirection: 1,
-    particleEmission: 0.08,
+    particleEmission: 0.35,
     dustDriftVector: { x: 0.08, y: -0.05, z: 0.0, pullTowardsCenter: false },
-    turbineRPM: 0.15,
-    pulseRate: 6.0,
+    turbineRPM: 0.55,
+    pulseRate: 3.2,
     pulsePattern: 'irregular',
-    dataNodesActivity: 0.0,
-    bloomBias: 1.8,
-    coreJitter: 0.85, // High frequency micro jitter
-    apertureOpen: 0.2,
+    dataNodesActivity: 0.25,
+    bloomBias: 1.55,
+    coreJitter: 0.35,
+    apertureOpen: 0.55,
   },
   error: {
-    glowIntensity: 1.6,
-    zoneFocus: { core: 1.5, lattice: 1.0, trench: 1.5, rings: 1.5, particles: 1.0 },
-    runnerSpeed: 0.1,
+    glowIntensity: 1.05,
+    zoneFocus: { core: 1.45, lattice: 0.40, trench: 0.65, rings: 0.55, particles: 0.25 },
+    runnerSpeed: 0.08,
     runnerDirection: 1,
-    particleEmission: 0.08,
-    dustDriftVector: { x: 0.08, y: -0.05, z: 0.0, pullTowardsCenter: false },
-    turbineRPM: 0.15,
-    pulseRate: 6.0,
+    particleEmission: 0.06,
+    dustDriftVector: { x: 0.03, y: -0.02, z: 0.0, pullTowardsCenter: false },
+    turbineRPM: 0.12,
+    pulseRate: 1.4,
     pulsePattern: 'irregular',
     dataNodesActivity: 0.0,
-    bloomBias: 1.8,
-    coreJitter: 0.85,
-    apertureOpen: 0.2,
+    bloomBias: 1.15,
+    coreJitter: 0.75,
+    apertureOpen: 0.18,
   },
   success: {
     glowIntensity: 2.0,
@@ -140,7 +139,7 @@ export const STATE_SIGNATURES: Record<string, ReactorSignatureVector> = {
     bloomBias: 1.6,
     coreJitter: 0.0,
     apertureOpen: 1.0,
-  }
+  },
 };
 
 export function resolveSignatureForState(state: string | ReactorState): ReactorSignatureVector {
@@ -156,7 +155,8 @@ export function resolveSignatureForState(state: string | ReactorState): ReactorS
     return STATE_SIGNATURES.processing;
   }
   if (normalized === 'speaking') return STATE_SIGNATURES.speaking;
-  if (normalized === 'alert' || normalized === 'error') return STATE_SIGNATURES.alert;
+  if (normalized === 'alert') return STATE_SIGNATURES.alert;
+  if (normalized === 'error') return STATE_SIGNATURES.error;
   if (normalized === 'success') return STATE_SIGNATURES.success;
   return STATE_SIGNATURES.idle;
 }
@@ -179,12 +179,6 @@ export function createDefaultSignature(): ReactorSignatureVector {
   };
 }
 
-/**
- * Exponential lerp for smooth continuous vector interpolation:
- * current = lerp(current, target, 1 - exp(-dt / tau))
- * Normal tau ≈ 0.15s (crossfade ~0.45s).
- * Instant (e.g. ERROR) tau ≈ 0.02s (≤ 60-100ms).
- */
 export function lerpSignature(
   current: ReactorSignatureVector,
   target: ReactorSignatureVector,
@@ -194,7 +188,6 @@ export function lerpSignature(
   const tau = isInstant ? 0.02 : 0.15;
   const factor = 1.0 - Math.exp(-Math.max(0, dt) / tau);
 
-  // Scalar lerp
   current.glowIntensity += (target.glowIntensity - current.glowIntensity) * factor;
   current.runnerSpeed += (target.runnerSpeed - current.runnerSpeed) * factor;
   current.runnerDirection += (target.runnerDirection - current.runnerDirection) * factor;
@@ -212,13 +205,161 @@ export function lerpSignature(
   current.zoneFocus.rings += (target.zoneFocus.rings - current.zoneFocus.rings) * factor;
   current.zoneFocus.particles += (target.zoneFocus.particles - current.zoneFocus.particles) * factor;
 
-  // Dust drift vector
   current.dustDriftVector.x += (target.dustDriftVector.x - current.dustDriftVector.x) * factor;
   current.dustDriftVector.y += (target.dustDriftVector.y - current.dustDriftVector.y) * factor;
   current.dustDriftVector.z += (target.dustDriftVector.z - current.dustDriftVector.z) * factor;
   current.dustDriftVector.pullTowardsCenter = target.dustDriftVector.pullTowardsCenter;
 
-  // Pulse pattern snaps to target
   current.pulsePattern = target.pulsePattern;
 }
 
+export function computeOverloadPulseInjection(
+  state: string,
+  elapsedTime: number,
+  prefersReducedMotion: boolean
+): number {
+  const norm = (state || 'idle').toLowerCase();
+  if (norm !== 'alert' && norm !== 'error') return 0.0;
+  const t = Number.isFinite(elapsedTime) ? elapsedTime : 0.0;
+  if (prefersReducedMotion) {
+    return norm === 'alert'
+      ? 0.10 + 0.05 * (0.5 + 0.5 * Math.sin(t * 2.2))
+      : 0.06 + 0.04 * (0.5 + 0.5 * Math.sin(t * 1.4));
+  }
+  if (norm === 'alert') {
+    const w = 0.5 + 0.5 * Math.sin(t * 3.2 * Math.PI * 2);
+    return 0.24 * w * w;
+  }
+  const w = 0.5 + 0.5 * Math.sin(t * 1.4 * Math.PI * 2);
+  return 0.18 * w * w * w;
+}
+
+export function computeAlarmZoneModulation(
+  state: string,
+  elapsedTime: number,
+  pulseRate: number,
+  zone: AlarmModulationZone,
+  prefersReducedMotion: boolean
+): number {
+  const norm = (state || 'idle').toLowerCase();
+  if (norm !== 'alert' && norm !== 'error') return 1.0;
+  const t = Number.isFinite(elapsedTime) ? elapsedTime : 0.0;
+  const zoneOffset = zone === 'lattice' ? 0.0 : zone === 'trench' ? 0.7 : 1.4;
+  if (prefersReducedMotion) {
+    return norm === 'alert'
+      ? 0.92 + 0.08 * Math.sin(t * 2.2 + zoneOffset)
+      : 0.74 + 0.06 * Math.sin(t * 1.4 + zoneOffset);
+  }
+  const rate = Math.max(0.5, Number.isFinite(pulseRate) ? pulseRate : norm === 'alert' ? 3.2 : 1.4);
+  const wave = Math.sin(t * rate * Math.PI * 2 + zoneOffset);
+  return norm === 'alert' ? 0.96 + 0.24 * wave : 0.64 + 0.18 * wave;
+}
+
+export function computeDeterministicCoreJitterOffset(
+  elapsedTime: number,
+  coreJitter: number,
+  axis: 'x' | 'y',
+  prefersReducedMotion: boolean
+): number {
+  if (prefersReducedMotion || !Number.isFinite(coreJitter) || coreJitter <= 0.05) {
+    return 0.0;
+  }
+  const t = Number.isFinite(elapsedTime) ? elapsedTime : 0.0;
+  const amp = Math.min(1.0, coreJitter) * 0.035;
+  return axis === 'x'
+    ? amp * (0.65 * Math.sin(t * 17.3) + 0.35 * Math.cos(t * 29.1))
+    : amp * (0.65 * Math.cos(t * 19.7) + 0.35 * Math.sin(t * 23.9));
+}
+
+export function computeCorePatternBoost(
+  state: string,
+  pulsePattern: PulsePattern,
+  pulseRate: number,
+  elapsedTime: number,
+  smoothBass: number,
+  smoothMid: number,
+  smoothTotal: number,
+  prefersReducedMotion: boolean
+): number {
+  const norm = (state || 'idle').toLowerCase();
+  const t = Number.isFinite(elapsedTime) ? elapsedTime : 0.0;
+  const bass = Number.isFinite(smoothBass) ? smoothBass : 0.0;
+  const mid = Number.isFinite(smoothMid) ? smoothMid : 0.0;
+  const total = Number.isFinite(smoothTotal) ? smoothTotal : 0.0;
+  const rate = Math.max(0.05, Number.isFinite(pulseRate) ? pulseRate : 0.1);
+
+  if (norm === 'error') {
+    if (prefersReducedMotion) return 0.18 * Math.sin(t * 1.4 * Math.PI * 2);
+    const phase = t * Math.max(0.5, rate) * Math.PI * 2;
+    return 0.38 * Math.sin(phase) + 0.24 * Math.sin(phase * 2.0 + 0.9) - 0.12;
+  }
+  if (norm === 'alert') {
+    if (prefersReducedMotion) return 0.22 * Math.sin(t * 2.2 * Math.PI * 2);
+    const phase = t * Math.max(0.5, rate) * Math.PI * 2;
+    return 0.48 * Math.sin(phase) + 0.16 * Math.cos(phase * 1.5);
+  }
+  if (pulsePattern === 'irregular') {
+    const searchPhase = (((t % 1.2) + 1.2) % 1.2) / 1.2;
+    const beatAmp = prefersReducedMotion ? 0.55 : 1.4;
+    const doubleBeat = searchPhase < 0.12 || (searchPhase > 0.18 && searchPhase < 0.30) ? beatAmp : 0.0;
+    const noise =
+      Math.sin(t * 3.3 * Math.PI * 2) *
+      Math.sin(t * 2.7 * Math.PI * 2) *
+      (prefersReducedMotion ? 0.18 : 0.4);
+    return noise + doubleBeat;
+  }
+  if (pulsePattern === 'audio_reactive') {
+    return bass * 1.2 + mid * 0.7 + total * 0.5;
+  }
+  if (norm === 'listening') {
+    const micBurst = 0.9 * bass + 0.6 * mid + 0.6 * total;
+    return Math.sin(t * Math.PI * 2 * rate) * 0.20 + micBurst;
+  }
+  const idleMicBoost = 0.9 * bass + 0.6 * mid + 0.7 * total;
+  return Math.sin(t * Math.PI * 2 * rate) * 0.22 + idleMicBoost;
+}
+
+export function computeConduitRunnerProgress(
+  state: string,
+  pulsePattern: PulsePattern,
+  runnerSpeed: number,
+  elapsedTime: number,
+  runnerIndex: number,
+  smoothMid: number,
+  prefersReducedMotion: boolean
+): number {
+  const norm = (state || 'idle').toLowerCase();
+  const t = Number.isFinite(elapsedTime) ? elapsedTime : 0.0;
+  const idx = Number.isFinite(runnerIndex) ? runnerIndex : 0;
+  const offset = ((idx % 3) + 3) % 3 * 0.33;
+  const spd = Math.max(0.0, Number.isFinite(runnerSpeed) ? runnerSpeed : 0.25);
+
+  if (norm === 'error') {
+    if (prefersReducedMotion) {
+      return 0.08 + 0.04 * (0.5 + 0.5 * Math.sin(t * 1.4 + idx * 1.047));
+    }
+    const waveA = 0.5 + 0.5 * Math.sin(t * 2.8 + idx * 1.047);
+    const waveB = 0.65 + 0.35 * Math.cos(t * 1.4 + idx);
+    return 0.04 + 0.18 * waveA * waveB;
+  }
+  if (norm === 'alert') {
+    const mod = prefersReducedMotion ? 0.0 : Math.sin(t * 3.2 + idx) * 0.05;
+    const raw = (t * spd + mod + offset) % 1.0;
+    return raw < 0 ? raw + 1.0 : raw;
+  }
+  if (norm === 'listening') {
+    const raw = (t * spd + offset) % 1.0;
+    return 1.0 - (raw < 0 ? raw + 1.0 : raw);
+  }
+  if (pulsePattern === 'irregular') {
+    const raw = (t * spd + offset) % 1.0;
+    return raw < 0 ? raw + 1.0 : raw;
+  }
+  if (pulsePattern === 'audio_reactive') {
+    const mid = Math.max(0.0, Number.isFinite(smoothMid) ? smoothMid : 0.0);
+    const raw = (t * (spd + mid * 2.5) + offset) % 1.0;
+    return raw < 0 ? raw + 1.0 : raw;
+  }
+  const raw = (t * spd + offset) % 1.0;
+  return raw < 0 ? raw + 1.0 : raw;
+}

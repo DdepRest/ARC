@@ -14,6 +14,11 @@ import {
   resolveSignatureForState,
   createDefaultSignature,
   lerpSignature,
+  computeOverloadPulseInjection,
+  computeAlarmZoneModulation,
+  computeDeterministicCoreJitterOffset,
+  computeCorePatternBoost,
+  computeConduitRunnerProgress,
   type ReactorSignatureVector,
 } from "./reactor-signatures";
 import {
@@ -622,11 +627,14 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     // 3. Theme Overload Effects (Color is constant, intensity changes)
     const cpuLoad = systemStore.cpuUsage || 10;
     const ramUsage = systemStore.ramUsage || 20;
-    const isOverloadedState = state === "alert";
+    const isOverloadedState = state === "alert" || state === "error";
 
     if (isOverloadedState) {
-      // Simulate flicker and overload with manual pulse injection
-      manualPulseValue = Math.max(manualPulseValue, Math.random() > 0.5 ? 0.3 : 0.0);
+      // Deterministic overload/fault pulse injection without per-frame random strobing
+      manualPulseValue = Math.max(
+        manualPulseValue,
+        computeOverloadPulseInjection(state, elapsedTime, prefersReducedMotion)
+      );
     }
 
     // Master Staged Power Ignition & Shutdown Envelope (0.0 = total dormancy, 1.0 = full operation)
@@ -668,11 +676,20 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     }
 
     if (state === 'alert' || state === 'error') {
-      const strobe = prefersReducedMotion
-        ? 0.9 + Math.sin(elapsedTime * 2.5) * 0.15
-        : (Math.random() > 0.5 ? 1.45 : 0.25);
-      latticeFocus *= strobe;
-      ringsFocus *= strobe;
+      latticeFocus *= computeAlarmZoneModulation(
+        state,
+        elapsedTime,
+        currentSignature.pulseRate,
+        'lattice',
+        prefersReducedMotion
+      );
+      ringsFocus *= computeAlarmZoneModulation(
+        state,
+        elapsedTime,
+        currentSignature.pulseRate,
+        'rings',
+        prefersReducedMotion
+      );
     }
 
     const gfx: GraphicsConfig | undefined = params.getEffectiveConfig
@@ -921,9 +938,18 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     geometry.reactorGroup.position.x += (targetX3d - geometry.reactorGroup.position.x) * 4.0 * delta;
     geometry.reactorGroup.position.y += (targetY3d - geometry.reactorGroup.position.y) * 4.0 * delta;
     if (currentSignature.coreJitter > 0.05 && !prefersReducedMotion) {
-      const jitterMag = currentSignature.coreJitter * 0.15;
-      geometry.reactorGroup.position.x += (Math.random() - 0.5) * jitterMag;
-      geometry.reactorGroup.position.y += (Math.random() - 0.5) * jitterMag;
+      geometry.reactorGroup.position.x += computeDeterministicCoreJitterOffset(
+        elapsedTime,
+        currentSignature.coreJitter,
+        'x',
+        prefersReducedMotion
+      );
+      geometry.reactorGroup.position.y += computeDeterministicCoreJitterOffset(
+        elapsedTime,
+        currentSignature.coreJitter,
+        'y',
+        prefersReducedMotion
+      );
     }
     geometry.reactorGroup.scale.x += (scl - geometry.reactorGroup.scale.x) * 4.0 * delta;
     geometry.reactorGroup.scale.y += (scl - geometry.reactorGroup.scale.y) * 4.0 * delta;
@@ -932,30 +958,16 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
     // 5. A.R.C. Core 4.3 Triangular Central Chamber State Choreography
     if (centralChamberRoot) {
       if (triangularCoreMesh) {
-        let patternBoost = 0;
-        if (currentSignature.pulsePattern === "irregular") {
-          if (state === 'error' || state === 'alert') {
-            // ОШИБКА: случайные строб-провалы 8–12 Гц
-            patternBoost = (Math.random() > 0.5 ? 0.8 : -0.8) * Math.sin(elapsedTime * 10 * Math.PI * 2);
-          } else {
-            // ДУМАЮ: нерегулярное мерцание 2–4 Гц (шум) + двойной поисковый удар ядра каждые ~1.2 с
-            const searchPhase = (elapsedTime % 1.2) / 1.2;
-            const doubleBeat = (searchPhase < 0.12 || (searchPhase > 0.18 && searchPhase < 0.30)) ? 1.4 : 0.0;
-            const noise = (Math.sin(elapsedTime * 3.3 * Math.PI * 2) * Math.sin(elapsedTime * 2.7 * Math.PI * 2)) * 0.4;
-            patternBoost = noise + doubleBeat;
-          }
-        } else if (currentSignature.pulsePattern === "audio_reactive") {
-          // ГОВОРЮ: огибающая реального спектра; на паузе речи пульс затухает (≥ 30% p-p)
-          patternBoost = smoothBass * 1.2 + smoothMid * 0.7 + smoothTotal * 0.5;
-        } else if (state === 'listening') {
-          // СЛУШАЮ: ровный синус пульса + речевой всплеск от микрофона (≥ +40% на пике bass 0.9)
-          const micBurst = 0.9 * smoothBass + 0.6 * smoothMid + 0.6 * smoothTotal;
-          patternBoost = Math.sin(elapsedTime * Math.PI * 2 * currentSignature.pulseRate) * 0.20 + micBurst;
-        } else {
-          // IDLE + микрофон: дыхание 0.1 Гц + прямая реакция на голос в микрофон
-          const idleMicBoost = 0.9 * smoothBass + 0.6 * smoothMid + 0.7 * smoothTotal;
-          patternBoost = Math.sin(elapsedTime * Math.PI * 2 * currentSignature.pulseRate) * 0.22 + idleMicBoost;
-        }
+        const patternBoost = computeCorePatternBoost(
+          state,
+          currentSignature.pulsePattern,
+          currentSignature.pulseRate,
+          elapsedTime,
+          smoothBass,
+          smoothMid,
+          smoothTotal,
+          prefersReducedMotion
+        );
         if (isGlowActive) {
           materials.singularityCoreEmissiveMat.emissiveIntensity =
             (0.74 + currentVisuals.coreIntensity * 0.50) *
@@ -1057,25 +1069,15 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
         const pEnd = extEnds[i % 3];
         const pMid = midPoints[i % 3];
 
-        let u = 0;
-        const spd = currentSignature.runnerSpeed;
-
-        if (currentSignature.runnerDirection < 0) {
-          // INWARD energy flow: external nodes -> ports -> triangular chamber (LISTENING)
-          u = 1.0 - ((elapsedTime * spd + i * 0.33) % 1.0);
-        } else if (currentSignature.pulsePattern === "irregular") {
-          // Rapid searching energy transit along channels (PROCESSING)
-          u = (elapsedTime * spd + i * 0.33) % 1.0;
-        } else if (currentSignature.pulsePattern === "audio_reactive") {
-          // OUTWARD energy flow: triangular chamber -> ports -> external nodes, accelerated by real mid (SPEAKING)
-          u = (elapsedTime * (spd + smoothMid * 2.5) + i * 0.33) % 1.0;
-        } else if (state === "error" || state === "alert") {
-          // Stuttering error pulse
-          u = (Math.sin(elapsedTime * 8.0 + i) * 0.2 + 0.5);
-        } else {
-          // Idle state: steady periodic outward energy runner propagation
-          u = (elapsedTime * spd + i * 0.33) % 1.0;
-        }
+        const u = computeConduitRunnerProgress(
+          state,
+          currentSignature.pulsePattern,
+          currentSignature.runnerSpeed,
+          elapsedTime,
+          i,
+          smoothMid,
+          prefersReducedMotion
+        );
 
         // Quadratic Bezier Evaluation without allocations
         const w0 = (1.0 - u) * (1.0 - u);
