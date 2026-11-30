@@ -13,6 +13,7 @@ import type {
   ReactorGpuAuditBridge,
   ReactorRuntimeDimensions,
 } from './reactor-diagnostics-types';
+import { getReactorGpuAuditBridge } from './reactor-stage1-diagnostics-registry';
 
 const VALID_MSAA = new Set<number>([0, 2, 4, 8, 16]);
 const VALID_TARGET_DPR = new Set<number | 'auto'>([1.0, 1.15, 1.25, 'auto']);
@@ -210,11 +211,12 @@ export function captureCurrentGraphicsSnapshot(
 
   try {
     const audit = (
-      typeof window !== 'undefined' ? (window as any).__reactorGpuAudit : undefined
+      getReactorGpuAuditBridge() ??
+      (typeof window !== 'undefined' ? (window as any).__reactorGpuAudit : undefined)
     ) as ReactorGpuAuditBridge | undefined;
 
     if (!audit || typeof audit !== 'object') {
-      return failSnapshot('window.__reactorGpuAudit bridge is not initialized');
+      return failSnapshot('ReactorGpuAuditBridge is not initialized');
     }
 
     const webglState =

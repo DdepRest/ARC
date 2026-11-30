@@ -2,6 +2,8 @@ import { defineStore } from 'pinia';
 import { ref, computed, watch } from 'vue';
 import type { TabName } from '../../../../shared/types/ui';
 import { useAiConfigStore } from '../../../stores/aiConfig';
+import { useUIStore } from '../../../stores/ui.store';
+import { getDiagnosticLockOwner } from '../logic/diagnostic-execution-lock';
 import {
   GRAPHICS_PRESETS,
   GRAPHICS_STORAGE_KEYS,
@@ -190,6 +192,11 @@ export const useSettingsStore = defineStore('settings', () => {
   const showcaseActive = ref(false);
   const showcaseRemainingSec = ref(0);
   const showcasePreviousTab = ref<TabName | null>(null);
+  const isShowcasePaused = ref(false);
+  let showcaseTimerId: ReturnType<typeof setInterval> | null = null;
+  const activeShowcasePauseTokens = new Set<symbol>();
+  let showcaseEmergencyStopGeneration = 0;
+
   const adaptiveRuntimeState = ref<{
     degradationStep: number;
     effectiveRenderScale: number;
@@ -239,6 +246,7 @@ export const useSettingsStore = defineStore('settings', () => {
   };
 
   function applyGraphicsPreset(preset: GraphicsPreset, options?: { markUserSelected?: boolean }) {
+    if (getDiagnosticLockOwner() === 'unified-gpu-diag') return;
     const safePreset = resolveValidGraphicsPreset(preset);
     isSyncingGraphics = true;
     graphicsPreset.value = safePreset;
@@ -253,10 +261,12 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   function resetGraphicsPresetToDefault() {
+    if (getDiagnosticLockOwner() === 'unified-gpu-diag') return;
     applyGraphicsPreset(graphicsPreset.value);
   }
 
   function updateGraphicsParam<K extends keyof GraphicsConfig>(key: K, value: GraphicsConfig[K]) {
+    if (getDiagnosticLockOwner() === 'unified-gpu-diag') return;
     isSyncingGraphics = true;
     const baseCfg = graphicsConfig.value && typeof graphicsConfig.value === 'object'
       ? graphicsConfig.value
@@ -282,16 +292,78 @@ export const useSettingsStore = defineStore('settings', () => {
     };
   }
 
+  function clearShowcaseTimer() {
+    if (showcaseTimerId !== null) {
+      clearInterval(showcaseTimerId);
+      showcaseTimerId = null;
+    }
+  }
+
+  function acquireShowcasePauseToken(): () => void {
+    const token = Symbol('showcase-pause');
+    activeShowcasePauseTokens.add(token);
+    isShowcasePaused.value = activeShowcasePauseTokens.size > 0;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      activeShowcasePauseTokens.delete(token);
+      isShowcasePaused.value = activeShowcasePauseTokens.size > 0;
+    };
+  }
+
+  function getShowcaseEmergencyStopGeneration(): number {
+    return showcaseEmergencyStopGeneration;
+  }
+
   function requestShowcaseStart(fromTab?: TabName) {
+    if (getDiagnosticLockOwner() === 'unified-gpu-diag') return;
     if (showcaseActive.value) return;
     showcasePreviousTab.value = fromTab ?? null;
     showcaseRemainingSec.value = 120;
     showcaseActive.value = true;
+    clearShowcaseTimer();
+    showcaseTimerId = setInterval(() => {
+      if (!showcaseActive.value) {
+        clearShowcaseTimer();
+        return;
+      }
+      if (activeShowcasePauseTokens.size > 0) {
+        return;
+      }
+      if (showcaseRemainingSec.value > 1) {
+        showcaseRemainingSec.value -= 1;
+      } else {
+        requestShowcaseStop({ restorePreviousTab: true });
+      }
+    }, 1000);
   }
 
-  function requestShowcaseStop() {
+  function requestShowcaseStop(options?: { forceSystemStop?: boolean; restorePreviousTab?: boolean }): boolean {
+    if (getDiagnosticLockOwner() === 'unified-gpu-diag' && !options?.forceSystemStop) {
+      return false;
+    }
+    clearShowcaseTimer();
+    if (options?.forceSystemStop) {
+      showcaseEmergencyStopGeneration += 1;
+      showcaseActive.value = false;
+      showcaseRemainingSec.value = 0;
+      showcasePreviousTab.value = null;
+      return true;
+    }
+    const prevTab = showcasePreviousTab.value;
     showcaseActive.value = false;
     showcaseRemainingSec.value = 0;
+    showcasePreviousTab.value = null;
+    if (options?.restorePreviousTab && prevTab) {
+      try {
+        const uiStore = useUIStore();
+        uiStore.activeTab = prevTab;
+      } catch {
+        // Ignore if UI store is unavailable
+      }
+    }
+    return true;
   }
 
   // Persistence of Tasks fullscreen mode
@@ -1108,6 +1180,9 @@ export const useSettingsStore = defineStore('settings', () => {
     showcaseActive,
     showcaseRemainingSec,
     showcasePreviousTab,
+    isShowcasePaused,
+    acquireShowcasePauseToken,
+    getShowcaseEmergencyStopGeneration,
     adaptiveRuntimeState,
     updateAdaptiveRuntimeState,
     requestShowcaseStart,

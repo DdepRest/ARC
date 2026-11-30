@@ -6,24 +6,11 @@ import type { ReactorTextureRegistry } from './reactor-texture-registry';
 import {
   createStage1IsolationHelper,
   type Stage1DiagnosticMode,
+  type Stage1IsolationHelper,
 } from './reactor-neutral-only-diagnostic';
-import {
-  captureStage1FrameSnapshot,
-  collectStage1SceneStats,
-} from './reactor-diagnostics-snapshot';
-import {
-  getStage1AutomationController,
-  registerStage1AutomationController,
-} from './reactor-stage1-diagnostics-registry';
-import type {
-  ReactorStage1DebugBridge,
-  Stage1AutomationController,
-  Stage1CapturedFrameSnapshot,
-  Stage1ManualOverrideSnapshot,
-  Stage1RestorationResult,
-  Stage1SceneStats,
-  Stage1ViewPreset,
-} from './reactor-diagnostics-types';
+import { captureStage1FrameSnapshot, collectStage1SceneStats } from './reactor-diagnostics-snapshot';
+import { attachStage1DevDebugBridge } from './reactor-stage1-debug-bridge';
+import type { Stage1CapturedFrameSnapshot, Stage1ManualOverrideSnapshot, Stage1RestorationResult, Stage1SceneStats, Stage1ViewPreset } from './reactor-diagnostics-types';
 
 export type { Stage1DiagnosticMode, Stage1ViewPreset };
 
@@ -47,11 +34,28 @@ export interface Stage1DiagnosticsDeps {
 export interface Stage1DiagnosticsController {
   applyPostUpdateAndRender: () => boolean;
   isRenderLeaseActive: () => boolean;
+  acquireValidationRenderGate: () => () => void;
+  releaseValidationRenderGate: () => void;
+  getOverrideSnapshot: () => Stage1ManualOverrideSnapshot;
+  enterValidationSession: () => Stage1ManualOverrideSnapshot;
+  applyValidationStageMode: (mode: Stage1DiagnosticMode, grayscale: boolean) => void;
+  captureValidationSnapshot: () => Stage1CapturedFrameSnapshot;
+  exitValidationSession: (snapshot: Stage1ManualOverrideSnapshot) => Stage1RestorationResult;
+  isValidationIsolationActive: () => boolean;
+  isLazyIsolationHelperAllocated: () => boolean;
+  setViewPreset: (preset: Stage1ViewPreset) => Stage1ViewPreset;
+  setBloomOverride: (enabled: boolean | null) => boolean | null;
+  setNeutralStudioMode: (
+    enabled: boolean,
+    showSwatches?: boolean
+  ) => { neutralStudioEnabled: boolean; swatchesVisible: boolean };
   setDiagnosticMode: (mode: Stage1DiagnosticMode) => Stage1DiagnosticMode;
   getDiagnosticMode: () => Stage1DiagnosticMode;
   setNeutralOnlyLightingMode: (enabled: boolean) => boolean;
   setGrayscaleMode: (enabled: boolean) => boolean;
   isGrayscaleMode: () => boolean;
+  getSceneStats: () => Stage1SceneStats;
+  resetOverrides: () => void;
   dispose: () => void;
 }
 
@@ -71,18 +75,28 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
   let activeDiagnosticMode: Stage1DiagnosticMode = 'production';
   let grayscaleEnabled = false;
   let swatchesVisible = false;
-  let automatedRunActive = false;
-  let renderLeaseActive = false;
+  let validationSessionActive = false;
+  const activeRenderGateTokens = new Set<symbol>();
   let diagRenderErrorLogged = false;
 
-  const helper = createStage1IsolationHelper(scene, lighting, materials, postfx);
+  // Lazy Stage1IsolationHelper: never instantiated during attachStage1Diagnostics() or idle production rendering.
+  let helper: Stage1IsolationHelper | null = null;
+
+  const getOrCreateHelper = (): Stage1IsolationHelper => {
+    if (!helper) helper = createStage1IsolationHelper(scene, lighting, materials, postfx);
+    return helper;
+  };
 
   const hasActiveOverride = () =>
-    activeView !== 'default' ||
-    bloomOverride !== null ||
-    neutralStudioEnabled ||
-    activeDiagnosticMode !== 'production' ||
-    grayscaleEnabled;
+    activeView !== 'default' || bloomOverride !== null || neutralStudioEnabled || activeDiagnosticMode !== 'production' || grayscaleEnabled;
+
+  const disposeHelperIfIdle = () => {
+    if (!helper || hasActiveOverride() || validationSessionActive) return;
+    helper.disposeLegacyStudio();
+    helper.restoreIsolation();
+    helper.restoreGrayscale();
+    helper = null;
+  };
 
   const applyCameraPreset = () => {
     if (activeView === 'default') {
@@ -90,21 +104,13 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
       camera.position.set(...DEFAULT_REACTOR_CAMERA.position);
       camera.lookAt(...DEFAULT_REACTOR_CAMERA.target);
     } else if (activeView === 'front') {
-      camera.fov = 24;
-      camera.position.set(0, 0, 41.5);
-      camera.lookAt(0, 0, 0);
+      camera.fov = 24; camera.position.set(0, 0, 41.5); camera.lookAt(0, 0, 0);
     } else if (activeView === 'oblique') {
-      camera.fov = 24;
-      camera.position.set(18.5, 11.2, 34.0);
-      camera.lookAt(0, 0, -0.2);
+      camera.fov = 24; camera.position.set(18.5, 11.2, 34.0); camera.lookAt(0, 0, -0.2);
     } else if (activeView === 'chamber') {
-      camera.fov = 22;
-      camera.position.set(3.4, 2.5, 15.8);
-      camera.lookAt(0, 0, -0.15);
+      camera.fov = 22; camera.position.set(3.4, 2.5, 15.8); camera.lookAt(0, 0, -0.15);
     } else if (activeView === 'materials') {
-      camera.fov = 22;
-      camera.position.set(7.4, 5.8, 16.5);
-      camera.lookAt(3.8, 2.6, -0.15);
+      camera.fov = 22; camera.position.set(7.4, 5.8, 16.5); camera.lookAt(3.8, 2.6, -0.15);
     }
     camera.updateProjectionMatrix();
   };
@@ -119,14 +125,14 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
       if (gl && typeof gl.isContextLost === 'function' && gl.isContextLost()) return false;
 
       applyCameraPreset();
-      if (neutralStudioEnabled) helper.applyLegacyStudio(swatchesVisible);
-      else if (activeDiagnosticMode !== 'production') helper.applyIsolation(activeDiagnosticMode);
+      if (neutralStudioEnabled) getOrCreateHelper().applyLegacyStudio(swatchesVisible);
+      else if (activeDiagnosticMode !== 'production') getOrCreateHelper().applyIsolation(activeDiagnosticMode);
 
       if (bloomOverride !== null) {
         postfx.bloomPass.enabled = bloomOverride;
         if (!bloomOverride) postfx.bloomPass.strength = 0;
       }
-      if (grayscaleEnabled) helper.applyGrayscale();
+      if (grayscaleEnabled) getOrCreateHelper().applyGrayscale();
 
       postfx.composer.render();
       diagRenderErrorLogged = false;
@@ -143,21 +149,19 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
   const getSceneStats = (): Stage1SceneStats =>
     collectStage1SceneStats({ scene, camera, renderer, materials, lighting, postfx, textureRegistry });
 
-  const applyDiagnosticModeInternal = (
-    mode: Stage1DiagnosticMode,
-    renderImmediately: boolean
-  ): Stage1DiagnosticMode => {
+  const applyDiagnosticModeInternal = (mode: Stage1DiagnosticMode, renderImmediately: boolean): Stage1DiagnosticMode => {
     const nextMode: Stage1DiagnosticMode = VALID_DIAGNOSTIC_MODES.has(mode) ? mode : 'production';
     if (neutralStudioEnabled) {
       neutralStudioEnabled = false;
       swatchesVisible = false;
-      helper.restoreLegacyStudio();
+      helper?.restoreLegacyStudio();
     }
     if (nextMode !== activeDiagnosticMode) {
-      helper.restoreIsolation();
+      helper?.restoreIsolation();
       activeDiagnosticMode = nextMode;
     }
-    if (activeDiagnosticMode !== 'production') helper.applyIsolation(activeDiagnosticMode);
+    if (activeDiagnosticMode !== 'production') getOrCreateHelper().applyIsolation(activeDiagnosticMode);
+    else disposeHelperIfIdle();
     if (renderImmediately) {
       if (hasActiveOverride()) applyPostUpdateAndRender();
       else postfx.composer.render();
@@ -166,14 +170,14 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
   };
 
   const setDiagnosticMode = (mode: Stage1DiagnosticMode): Stage1DiagnosticMode => {
-    if (automatedRunActive) return activeDiagnosticMode;
+    if (validationSessionActive) return activeDiagnosticMode;
     return applyDiagnosticModeInternal(mode, true);
   };
 
   const getDiagnosticMode = (): Stage1DiagnosticMode => activeDiagnosticMode;
 
   const setNeutralOnlyLightingMode = (enabled: boolean): boolean => {
-    if (automatedRunActive) return activeDiagnosticMode === 'neutral-combined';
+    if (validationSessionActive) return activeDiagnosticMode === 'neutral-combined';
     setDiagnosticMode(enabled ? 'neutral-combined' : 'production');
     return activeDiagnosticMode === 'neutral-combined';
   };
@@ -181,10 +185,11 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
   const applyGrayscaleInternal = (enabled: boolean, renderImmediately: boolean): boolean => {
     grayscaleEnabled = Boolean(enabled);
     if (grayscaleEnabled) {
-      helper.applyGrayscale();
+      getOrCreateHelper().applyGrayscale();
       if (renderImmediately) applyPostUpdateAndRender();
     } else {
-      helper.restoreGrayscale();
+      helper?.restoreGrayscale();
+      disposeHelperIfIdle();
       if (renderImmediately) {
         if (hasActiveOverride()) applyPostUpdateAndRender();
         else postfx.composer.render();
@@ -194,11 +199,65 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
   };
 
   const setGrayscaleMode = (enabled: boolean): boolean => {
-    if (automatedRunActive) return grayscaleEnabled;
+    if (validationSessionActive) return grayscaleEnabled;
     return applyGrayscaleInternal(enabled, true);
   };
 
   const isGrayscaleMode = (): boolean => grayscaleEnabled;
+
+  const setViewPreset = (preset: Stage1ViewPreset): Stage1ViewPreset => {
+    if (validationSessionActive) return activeView;
+    activeView = preset;
+    applyCameraPreset();
+    applyPostUpdateAndRender();
+    return activeView;
+  };
+
+  const setBloomOverride = (enabled: boolean | null): boolean | null => {
+    if (validationSessionActive) return bloomOverride;
+    bloomOverride = enabled;
+    applyPostUpdateAndRender();
+    return bloomOverride;
+  };
+
+  const setNeutralStudioMode = (
+    enabled: boolean,
+    showSwatches = true
+  ): { neutralStudioEnabled: boolean; swatchesVisible: boolean } => {
+    if (validationSessionActive) return { neutralStudioEnabled, swatchesVisible };
+    if (enabled && activeDiagnosticMode !== 'production') {
+      activeDiagnosticMode = 'production';
+      helper?.restoreIsolation();
+    }
+    neutralStudioEnabled = enabled;
+    swatchesVisible = showSwatches;
+    if (enabled) {
+      getOrCreateHelper().applyLegacyStudio(swatchesVisible);
+      applyPostUpdateAndRender();
+    } else {
+      helper?.restoreLegacyStudio();
+      disposeHelperIfIdle();
+      if (hasActiveOverride()) applyPostUpdateAndRender();
+      else postfx.composer.render();
+    }
+    return { neutralStudioEnabled, swatchesVisible };
+  };
+
+  const resetOverrides = (): void => {
+    if (validationSessionActive) return;
+    activeView = 'default';
+    bloomOverride = null;
+    neutralStudioEnabled = false;
+    activeDiagnosticMode = 'production';
+    grayscaleEnabled = false;
+    swatchesVisible = false;
+    helper?.restoreLegacyStudio();
+    helper?.restoreIsolation();
+    helper?.restoreGrayscale();
+    disposeHelperIfIdle();
+    applyCameraPreset();
+    postfx.composer.render();
+  };
 
   const getOverrideSnapshot = (): Stage1ManualOverrideSnapshot => ({
     activeView,
@@ -209,13 +268,12 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     grayscaleEnabled,
   });
 
-  const restoreAutomatedRun = (snapshot: Stage1ManualOverrideSnapshot): Stage1RestorationResult => {
+  const exitValidationSession = (snapshot: Stage1ManualOverrideSnapshot): Stage1RestorationResult => {
     const errors: string[] = [];
-    automatedRunActive = false;
-
-    try { helper.restoreLegacyStudio(); } catch (e: any) { errors.push(`Category 1 (Legacy Studio): ${e?.message || String(e)}`); }
-    try { helper.restoreIsolation(); } catch (e: any) { errors.push(`Category 2 (Isolation): ${e?.message || String(e)}`); }
-    try { helper.restoreGrayscale(); } catch (e: any) { errors.push(`Category 3 (Grayscale): ${e?.message || String(e)}`); }
+    validationSessionActive = false;
+    try { helper?.restoreLegacyStudio(); } catch (e: any) { errors.push(`Category 1 (Legacy Studio): ${e?.message || String(e)}`); }
+    try { helper?.restoreIsolation(); } catch (e: any) { errors.push(`Category 2 (Isolation): ${e?.message || String(e)}`); }
+    try { helper?.restoreGrayscale(); } catch (e: any) { errors.push(`Category 3 (Grayscale): ${e?.message || String(e)}`); }
 
     try {
       activeView = snapshot.activeView;
@@ -226,13 +284,14 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
       grayscaleEnabled = snapshot.grayscaleEnabled;
 
       applyCameraPreset();
-      if (neutralStudioEnabled) helper.applyLegacyStudio(swatchesVisible);
-      else if (activeDiagnosticMode !== 'production') helper.applyIsolation(activeDiagnosticMode);
+      if (neutralStudioEnabled) getOrCreateHelper().applyLegacyStudio(swatchesVisible);
+      else if (activeDiagnosticMode !== 'production') getOrCreateHelper().applyIsolation(activeDiagnosticMode);
       if (bloomOverride !== null) {
         postfx.bloomPass.enabled = bloomOverride;
         if (!bloomOverride) postfx.bloomPass.strength = 0;
       }
-      if (grayscaleEnabled) helper.applyGrayscale();
+      if (grayscaleEnabled) getOrCreateHelper().applyGrayscale();
+      disposeHelperIfIdle();
     } catch (e: any) {
       errors.push(`Category 4 (Manual Overrides): ${e?.message || String(e)}`);
     }
@@ -241,9 +300,9 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     return { ok: errors.length === 0, errors };
   };
 
-  const beginAutomatedRun = (): Stage1ManualOverrideSnapshot => {
+  const enterValidationSession = (): Stage1ManualOverrideSnapshot => {
     const snap = getOverrideSnapshot();
-    automatedRunActive = true;
+    validationSessionActive = true;
     try {
       activeView = 'default';
       bloomOverride = null;
@@ -251,147 +310,82 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
       swatchesVisible = false;
       activeDiagnosticMode = 'production';
       grayscaleEnabled = false;
-      helper.restoreLegacyStudio();
-      helper.restoreIsolation();
-      helper.restoreGrayscale();
+      helper?.restoreLegacyStudio();
+      helper?.restoreIsolation();
+      helper?.restoreGrayscale();
       applyCameraPreset();
       return snap;
     } catch (err) {
-      restoreAutomatedRun(snap);
+      exitValidationSession(snap);
       throw err;
     }
   };
 
-  const applyAutomatedStageMode = (mode: Stage1DiagnosticMode, grayscale: boolean): void => {
-    if (!automatedRunActive) return;
+  const applyValidationStageMode = (mode: Stage1DiagnosticMode, grayscale: boolean): void => {
+    if (!validationSessionActive) return;
     applyDiagnosticModeInternal(mode, false);
     applyGrayscaleInternal(grayscale, false);
   };
 
-  const captureStageSnapshot = (): Stage1CapturedFrameSnapshot =>
+  const captureValidationSnapshot = (): Stage1CapturedFrameSnapshot =>
     captureStage1FrameSnapshot(
       { scene, camera, renderer, materials, lighting, postfx, textureRegistry },
       { diagnosticMode: activeDiagnosticMode, grayscaleEnabled }
     );
 
-  const releaseRenderLease = (): void => {
-    if (!renderLeaseActive) return;
-    renderLeaseActive = false;
+  const releaseValidationRenderGate = (): void => {
+    if (activeRenderGateTokens.size === 0) return;
+    activeRenderGateTokens.clear();
     deps.onRenderLeaseChange?.(false);
   };
 
-  const acquireRenderLease = (): (() => void) => {
-    if (!renderLeaseActive) {
-      renderLeaseActive = true;
-      deps.onRenderLeaseChange?.(true);
-    }
-    let released = false;
+  const acquireValidationRenderGate = (): (() => void) => {
+    const wasActive = activeRenderGateTokens.size > 0;
+    const token = Symbol('validation-render-gate');
+    activeRenderGateTokens.add(token);
+    if (!wasActive) deps.onRenderLeaseChange?.(true);
     return () => {
-      if (released) return;
-      released = true;
-      releaseRenderLease();
+      if (!activeRenderGateTokens.has(token)) return;
+      activeRenderGateTokens.delete(token);
+      if (activeRenderGateTokens.size === 0) deps.onRenderLeaseChange?.(false);
     };
   };
 
-  const isRenderLeaseActive = (): boolean => renderLeaseActive;
-
-  const automationController: Stage1AutomationController = {
-    acquireRenderLease,
-    releaseRenderLease,
-    isRenderLeaseActive,
+  let cleanupDevBridge: (() => void) | null = null;
+  const controller: Stage1DiagnosticsController = {
+    applyPostUpdateAndRender,
+    isRenderLeaseActive: () => activeRenderGateTokens.size > 0,
+    acquireValidationRenderGate,
+    releaseValidationRenderGate,
     getOverrideSnapshot,
-    beginAutomatedRun,
-    applyAutomatedStageMode,
-    captureStageSnapshot,
-    restoreAutomatedRun,
-  };
-
-  if (import.meta.env?.DEV) registerStage1AutomationController(automationController);
-
-  if (typeof window !== 'undefined' && import.meta.env?.DEV) {
-    const publicDebugBridge: ReactorStage1DebugBridge = {
-      setView: (preset: Stage1ViewPreset) => {
-        if (automatedRunActive) return activeView;
-        activeView = preset;
-        applyCameraPreset();
-        applyPostUpdateAndRender();
-        return activeView;
-      },
-      setBloomOverride: (enabled: boolean | null) => {
-        if (automatedRunActive) return bloomOverride;
-        bloomOverride = enabled;
-        applyPostUpdateAndRender();
-        return bloomOverride;
-      },
-      setNeutralStudioMode: (enabled: boolean, showSwatches = true) => {
-        if (automatedRunActive) return { neutralStudioEnabled, swatchesVisible };
-        if (enabled && activeDiagnosticMode !== 'production') {
-          activeDiagnosticMode = 'production';
-          helper.restoreIsolation();
-        }
-        neutralStudioEnabled = enabled;
-        swatchesVisible = showSwatches;
-        if (enabled) {
-          helper.applyLegacyStudio(swatchesVisible);
-          applyPostUpdateAndRender();
-        } else {
-          helper.restoreLegacyStudio();
-          if (hasActiveOverride()) applyPostUpdateAndRender();
-          else postfx.composer.render();
-        }
-        return { neutralStudioEnabled, swatchesVisible };
-      },
-      setDiagnosticMode,
-      getDiagnosticMode,
-      setNeutralOnlyLightingMode,
-      setGrayscaleMode,
-      isGrayscaleMode,
-      getSceneStats,
-      reset: () => {
-        if (automatedRunActive) return;
-        activeView = 'default';
-        bloomOverride = null;
-        neutralStudioEnabled = false;
-        activeDiagnosticMode = 'production';
-        grayscaleEnabled = false;
-        swatchesVisible = false;
-        helper.restoreLegacyStudio();
+    enterValidationSession,
+    applyValidationStageMode,
+    captureValidationSnapshot,
+    exitValidationSession,
+    isValidationIsolationActive: () => validationSessionActive || hasActiveOverride(),
+    isLazyIsolationHelperAllocated: () => helper !== null,
+    setViewPreset, setBloomOverride, setNeutralStudioMode, setDiagnosticMode, getDiagnosticMode,
+    setNeutralOnlyLightingMode, setGrayscaleMode, isGrayscaleMode, getSceneStats, resetOverrides,
+    dispose: () => {
+      validationSessionActive = false;
+      cleanupDevBridge?.();
+      cleanupDevBridge = null;
+      if (activeRenderGateTokens.size > 0) {
+        activeRenderGateTokens.clear();
+        deps.onRenderLeaseChange?.(false);
+      }
+      bloomOverride = null; neutralStudioEnabled = false;
+      activeDiagnosticMode = 'production'; grayscaleEnabled = false;
+      if (helper) {
+        helper.disposeLegacyStudio();
         helper.restoreIsolation();
         helper.restoreGrayscale();
-        applyCameraPreset();
-        postfx.composer.render();
-      },
-    };
-    (window as any).__reactorStage1Debug = publicDebugBridge;
+        helper = null;
+      }
+    },
+  };
+  if (import.meta.env.DEV) {
+    cleanupDevBridge = attachStage1DevDebugBridge(controller);
   }
-
-  const dispose = () => {
-    automatedRunActive = false;
-    if (renderLeaseActive) {
-      renderLeaseActive = false;
-      deps.onRenderLeaseChange?.(false);
-    }
-    if (getStage1AutomationController() === automationController) {
-      registerStage1AutomationController(null);
-    }
-    bloomOverride = null;
-    neutralStudioEnabled = false;
-    activeDiagnosticMode = 'production';
-    grayscaleEnabled = false;
-    helper.disposeLegacyStudio();
-    helper.restoreIsolation();
-    helper.restoreGrayscale();
-    if (typeof window !== 'undefined') delete (window as any).__reactorStage1Debug;
-  };
-
-  return {
-    applyPostUpdateAndRender,
-    isRenderLeaseActive,
-    setDiagnosticMode,
-    getDiagnosticMode,
-    setNeutralOnlyLightingMode,
-    setGrayscaleMode,
-    isGrayscaleMode,
-    dispose,
-  };
+  return controller;
 }

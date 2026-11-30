@@ -16,11 +16,13 @@
     </SettingsSectionHeader>
 
     <div class="flex flex-col gap-7">
+      <UnifiedGpuDiagnosticsCard />
+
       <SettingsGroup
         indexLabel="01"
         title="Бенчмарк графики и изоляция узлов рендера"
         description="Автоподбор оптимального пресета и диагностика вклада 2D-canvas, освещения и частиц"
-        :badgeText="isSweepRunning ? 'Выполняется замер' : `Рекомендовано: ${report.presets[report.recommendedPreset]?.labelRu || store.graphicsPreset}`"
+        :badgeText="isDiagLocked ? 'Выполняется замер' : `Рекомендовано: ${report.presets[report.recommendedPreset]?.labelRu || store.graphicsPreset}`"
       >
         <SettingsBlock
           title="Диагностика рендера: Профили графики и Узлы сцены"
@@ -35,14 +37,14 @@
           >
             <div class="flex flex-wrap items-center justify-between gap-2 w-full">
               <div class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-                <button type="button" :disabled="isSweepRunning" @click="benchmarkTab = 'presets'" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(benchmarkTab === 'presets')">5 профилей (Eco–Ultra)</button>
-                <button type="button" :disabled="isSweepRunning" @click="benchmarkTab = 'subsystems'" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(benchmarkTab === 'subsystems')">Узлы 1–4 (2D / Свет)</button>
+                <button type="button" :disabled="isDiagLocked" @click="benchmarkTab = 'presets'" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(benchmarkTab === 'presets')">5 профилей (Eco–Ultra)</button>
+                <button type="button" :disabled="isDiagLocked" @click="benchmarkTab = 'subsystems'" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(benchmarkTab === 'subsystems')">Узлы 1–4 (2D / Свет)</button>
               </div>
 
-              <button v-if="benchmarkTab === 'presets'" type="button" :disabled="isSweepRunning" @click="runPresetBenchmark()" class="px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[rgba(var(--accent-rgb),0.45)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50">
+              <button v-if="benchmarkTab === 'presets'" type="button" :disabled="isDiagLocked" @click="runPresetBenchmark()" class="px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[rgba(var(--accent-rgb),0.45)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50">
                 {{ isSweepRunning && sweepCurrentPreset ? `Тест: ${sweepCurrentPreset} (${sweepRemainingSec} с)` : 'Тест 5 профилей (16 с)' }}
               </button>
-              <button v-else type="button" :disabled="isSweepRunning" @click="runDiagnosticSweep()" class="px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[rgba(var(--accent-rgb),0.45)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50">
+              <button v-else type="button" :disabled="isDiagLocked" @click="runDiagnosticSweep()" class="px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[rgba(var(--accent-rgb),0.45)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50">
                 {{ isSweepRunning && sweepCurrentStage ? `Этап ${sweepCurrentStage}/4 (${sweepRemainingSec} с)` : 'Автопрогон узлов 1–4 (16 с)' }}
               </button>
             </div>
@@ -55,12 +57,12 @@
               </span>
 
               <div v-if="benchmarkTab === 'presets'" class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[10px] border border-[var(--arc-hairline)]">
-                <button v-for="pId in presetIds" :key="pId" type="button" :disabled="isSweepRunning" @click="store.applyGraphicsPreset(pId)" class="px-2.5 py-1 rounded-[7px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(store.graphicsPreset === pId)">
+                <button v-for="pId in presetIds" :key="pId" type="button" :disabled="isDiagLocked" @click="store.applyGraphicsPreset(pId)" class="px-2.5 py-1 rounded-[7px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(store.graphicsPreset === pId)">
                   {{ report.presets[pId].labelRu }}
                 </button>
               </div>
               <div v-else class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[10px] border border-[var(--arc-hairline)]">
-                <button v-for="opt in stageOptions" :key="String(opt.value)" type="button" :disabled="isSweepRunning" @click="setDiagnosticStage(opt.value)" class="px-2.5 py-1 rounded-[7px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(activeStage === opt.value)">
+                <button v-for="opt in stageOptions" :key="String(opt.value)" type="button" :disabled="isDiagLocked" @click="setDiagnosticStage(opt.value)" class="px-2.5 py-1 rounded-[7px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(activeStage === opt.value)">
                   {{ opt.label }}
                 </button>
               </div>
@@ -84,7 +86,7 @@
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-[var(--arc-hairline)]">
-                  <tr v-for="pId in presetIds" :key="pId" class="transition-colors cursor-pointer" :class="store.graphicsPreset === pId ? 'bg-[var(--arc-selected)]' : 'hover:bg-[var(--arc-hover)]'" @click="!isSweepRunning && store.applyGraphicsPreset(pId)">
+                  <tr v-for="pId in presetIds" :key="pId" class="transition-colors cursor-pointer" :class="store.graphicsPreset === pId ? 'bg-[var(--arc-selected)]' : 'hover:bg-[var(--arc-hover)]'" @click="!isDiagLocked && store.applyGraphicsPreset(pId)">
                     <td class="py-2 px-3 font-semibold text-[var(--arc-text-primary)] flex items-center gap-2">
                       <span>{{ report.presets[pId].labelRu }}</span>
                       <span v-if="report.recommendedPreset === pId" class="px-1.5 py-0.5 rounded-[5px] text-xs font-mono bg-[var(--arc-block)] text-[var(--status-ok)] border border-[var(--arc-hairline)]">ОПТИМУМ GPU</span>
@@ -255,6 +257,8 @@ import { useSystemStore } from '../../../../../stores/system.store';
 import { usePerformanceTest } from '../../../composables/usePerformanceTest';
 import { GRAPHICS_PRESET_ORDER } from '../../../logic/graphics-presets';
 import { useRenderBottleneckDiag, type DiagnosticStageMode, type BenchmarkedPresetId } from '../../../composables/useRenderBottleneckDiag';
+import { activeDiagnosticLockOwner } from '../../../logic/diagnostic-execution-lock';
+import UnifiedGpuDiagnosticsCard from './UnifiedGpuDiagnosticsCard.vue';
 import SettingsSectionHeader from '../../SettingsSectionHeader.vue';
 import SettingsGroup from '../../primitives/SettingsGroup.vue';
 import SettingsSummaryStrip, { type SummaryStripItem } from '../../primitives/SettingsSummaryStrip.vue';
@@ -276,6 +280,7 @@ const {
   benchmarkTab, activeStage, isSweepRunning, sweepCurrentStage, sweepCurrentPreset,
   sweepProgressPercent, sweepRemainingSec, report, setDiagnosticStage, runDiagnosticSweep, runPresetBenchmark,
 } = useRenderBottleneckDiag();
+const isDiagLocked = computed(() => isSweepRunning.value || activeDiagnosticLockOwner.value !== null);
 
 const presetIds: BenchmarkedPresetId[] = [...GRAPHICS_PRESET_ORDER];
 const stageOptions: Array<{ value: DiagnosticStageMode; label: string }> = [

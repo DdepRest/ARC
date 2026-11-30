@@ -34,6 +34,29 @@ import {
   DEFAULT_REACTOR_CAMERA,
   type Stage1DiagnosticsController,
 } from "./modules/reactor-stage1-diagnostics";
+import type { ReactorValidationCapturePort, ReactorGpuAuditBridge } from "./modules/reactor-diagnostics-types";
+import {
+  registerReactorValidationCapturePort,
+  registerReactorGpuAuditBridge,
+  recordReactorCompletedFrame,
+  cancelAllPendingReactorFrameWaiters,
+} from "./modules/reactor-stage1-diagnostics-registry";
+
+let qualityWatcherSuppressionCount = 0;
+
+export function acquireQualityWatcherSuppression(): () => void {
+  qualityWatcherSuppressionCount += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    qualityWatcherSuppressionCount = Math.max(0, qualityWatcherSuppressionCount - 1);
+  };
+}
+
+export function isQualityWatcherSuppressed(): boolean {
+  return qualityWatcherSuppressionCount > 0;
+}
 
 export interface ReactorProps {
   state?: ReactorState;
@@ -85,6 +108,9 @@ export function useReactor3D(
   let textureRegistry: ReactorTextureRegistry | null = null;
   let qualityManager: GraphicsQualityManager | null = null;
   let stage1Diagnostics: Stage1DiagnosticsController | null = null;
+  let unregisterValidationCapturePort: (() => void) | null = null;
+  let unregisterGpuAuditBridge: (() => void) | null = null;
+  let cleanupDevDebugBridge: (() => void) | null = null;
   let stateDriver: { updateFrame: (delta: number) => boolean; triggerPulse: () => void } | null = null;
 
   const clock = new THREE.Clock();
@@ -201,7 +227,7 @@ export function useReactor3D(
   watch(
     () => settingsStore.graphicsConfig,
     (cfg) => {
-      if (!cfg || !qualityManager) return;
+      if (qualityWatcherSuppressionCount > 0 || !cfg || !qualityManager) return;
       qualityManager.applyBaseConfig(cfg);
       syncAdaptiveTelemetry(null);
     },
@@ -211,7 +237,7 @@ export function useReactor3D(
   watch(
     () => settingsStore.showcaseActive,
     (active) => {
-      if (!qualityManager) return;
+      if (qualityWatcherSuppressionCount > 0 || !qualityManager) return;
       qualityManager.setShowcaseOverride(active);
       syncAdaptiveTelemetry(null);
     }
@@ -221,7 +247,7 @@ export function useReactor3D(
 
   const shouldRenderReactor = () => {
     const docHidden = typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
-    const hasDiagnosticLease = Boolean(import.meta.env?.DEV && stage1Diagnostics?.isRenderLeaseActive());
+    const hasDiagnosticLease = Boolean(stage1Diagnostics?.isRenderLeaseActive());
     const tabAllowsRender = uiStore.activeTab === 'core' || hasDiagnosticLease;
     return !docHidden && tabAllowsRender && ecoStore.currentEcoState !== 'hidden' && !ecoStore.isHidden && !isWebglContextLost.value;
   };
@@ -331,7 +357,10 @@ export function useReactor3D(
       ? stage1Diagnostics.applyPostUpdateAndRender() === true
       : true;
     if (diagRendered) {
-      (window as any).__reactorFrameCount = ((window as any).__reactorFrameCount || 0) + 1;
+      recordReactorCompletedFrame();
+      if (import.meta.env?.DEV && typeof window !== "undefined") {
+        (window as any).__reactorFrameCount = ((window as any).__reactorFrameCount || 0) + 1;
+      }
     }
   };
 
@@ -347,6 +376,18 @@ export function useReactor3D(
       resizeObserver.disconnect();
       resizeObserver = null;
     }
+
+    cancelAllPendingReactorFrameWaiters("Reactor disposed");
+    qualityWatcherSuppressionCount = 0;
+
+    cleanupDevDebugBridge?.();
+    cleanupDevDebugBridge = null;
+
+    unregisterValidationCapturePort?.();
+    unregisterValidationCapturePort = null;
+
+    unregisterGpuAuditBridge?.();
+    unregisterGpuAuditBridge = null;
 
     // Single-owner disposal order:
     // 1. QualityManager (Studio PMREM scene.environment)
@@ -473,71 +514,75 @@ export function useReactor3D(
       effectiveRenderScale: initialSafeConfig.renderScale,
     });
 
-    if (typeof window !== "undefined") {
-      (window as any).__reactorGpuAudit = {
-        vendor: caps.vendor,
-        renderer: caps.rendererName,
-        powerPreference: "high-performance",
-        capabilities: caps,
-        getEffectiveConfig: () => (qualityManager ? qualityManager.getEffectiveConfig() : null),
-        getEffectiveRenderScale: () =>
-          qualityManager ? qualityManager.getEffectiveRenderScale() : null,
-        getPixelRatio: () => (renderer ? renderer.getPixelRatio() : null),
-        getAdaptiveOverrides: () =>
-          qualityManager ? qualityManager.getAdaptiveOverrides() : null,
-        getWebglState: () => {
-          if (isWebglContextLost.value) return "lost";
-          const gl = renderer?.getContext?.();
-          if (!gl) return "unavailable";
-          if (typeof gl.isContextLost === "function" && gl.isContextLost()) return "lost";
-          return "available";
-        },
-        getRuntimeDimensions: () => {
-          if (!renderer || !postfx || isWebglContextLost.value) return null;
-          const gl = renderer.getContext?.();
-          if (!gl || (typeof gl.isContextLost === "function" && gl.isContextLost())) {
-            return null;
-          }
-          const drawingBufferWidth = Number(gl.drawingBufferWidth || 0);
-          const drawingBufferHeight = Number(gl.drawingBufferHeight || 0);
-          const canvasWidth = Number(
-            renderer.domElement?.clientWidth || renderer.domElement?.width || 0
-          );
-          const canvasHeight = Number(
-            renderer.domElement?.clientHeight || renderer.domElement?.height || 0
-          );
-          const bloomRes = postfx.bloomPass?.resolution;
-          const bloomTargetWidth = bloomRes ? Math.round(bloomRes.x) : 0;
-          const bloomTargetHeight = bloomRes ? Math.round(bloomRes.y) : 0;
-          if (
-            drawingBufferWidth <= 0 ||
-            drawingBufferHeight <= 0 ||
-            canvasWidth <= 0 ||
-            canvasHeight <= 0 ||
-            bloomTargetWidth <= 0 ||
-            bloomTargetHeight <= 0
-          ) {
-            return null;
-          }
-          return {
-            drawingBufferWidth,
-            drawingBufferHeight,
-            canvasWidth,
-            canvasHeight,
-            bloomTargetWidth,
-            bloomTargetHeight,
-          };
-        },
-        getInfo: () => ({
-          calls: renderer?.info?.render?.calls ?? 0,
-          triangles: renderer?.info?.render?.triangles ?? 0,
-          points: renderer?.info?.render?.points ?? 0,
-          lines: renderer?.info?.render?.lines ?? 0,
-          frame: renderer?.info?.render?.frame ?? 0,
-          geometries: renderer?.info?.memory?.geometries ?? 0,
-          textures: renderer?.info?.memory?.textures ?? 0,
-        }),
-      };
+    const gpuAuditBridge: ReactorGpuAuditBridge = {
+      vendor: caps.vendor,
+      renderer: caps.rendererName,
+      powerPreference: "high-performance",
+      capabilities: caps,
+      getEffectiveConfig: () => (qualityManager ? qualityManager.getEffectiveConfig() : null),
+      getEffectiveRenderScale: () =>
+        qualityManager ? qualityManager.getEffectiveRenderScale() : null,
+      getPixelRatio: () => (renderer ? renderer.getPixelRatio() : null),
+      getAdaptiveOverrides: () =>
+        qualityManager ? qualityManager.getAdaptiveOverrides() : null,
+      getWebglState: () => {
+        if (isWebglContextLost.value) return "lost";
+        const gl = renderer?.getContext?.();
+        if (!gl) return "unavailable";
+        if (typeof gl.isContextLost === "function" && gl.isContextLost()) return "lost";
+        return "available";
+      },
+      getRuntimeDimensions: () => {
+        if (!renderer || !postfx || isWebglContextLost.value) return null;
+        const gl = renderer.getContext?.();
+        if (!gl || (typeof gl.isContextLost === "function" && gl.isContextLost())) {
+          return null;
+        }
+        const drawingBufferWidth = Number(gl.drawingBufferWidth || 0);
+        const drawingBufferHeight = Number(gl.drawingBufferHeight || 0);
+        const canvasWidth = Number(
+          renderer.domElement?.clientWidth || renderer.domElement?.width || 0
+        );
+        const canvasHeight = Number(
+          renderer.domElement?.clientHeight || renderer.domElement?.height || 0
+        );
+        const bloomRes = postfx.bloomPass?.resolution;
+        const bloomTargetWidth = bloomRes ? Math.round(bloomRes.x) : 0;
+        const bloomTargetHeight = bloomRes ? Math.round(bloomRes.y) : 0;
+        if (
+          drawingBufferWidth <= 0 ||
+          drawingBufferHeight <= 0 ||
+          canvasWidth <= 0 ||
+          canvasHeight <= 0 ||
+          bloomTargetWidth <= 0 ||
+          bloomTargetHeight <= 0
+        ) {
+          return null;
+        }
+        return {
+          drawingBufferWidth,
+          drawingBufferHeight,
+          canvasWidth,
+          canvasHeight,
+          bloomTargetWidth,
+          bloomTargetHeight,
+        };
+      },
+      getInfo: () => ({
+        calls: renderer?.info?.render?.calls ?? 0,
+        triangles: renderer?.info?.render?.triangles ?? 0,
+        points: renderer?.info?.render?.points ?? 0,
+        lines: renderer?.info?.render?.lines ?? 0,
+        frame: renderer?.info?.render?.frame ?? 0,
+        geometries: renderer?.info?.memory?.geometries ?? 0,
+        textures: renderer?.info?.memory?.textures ?? 0,
+      }),
+    };
+
+    unregisterGpuAuditBridge = registerReactorGpuAuditBridge(gpuAuditBridge);
+
+    if (typeof window !== "undefined" && import.meta.env?.DEV) {
+      (window as any).__reactorGpuAudit = gpuAuditBridge;
       console.log(
         `[Reactor3D] GPU: ${caps.vendor} | ${caps.rendererName} | WebGL2=${caps.isWebGL2} | HalfFloat=${caps.supportsHalfFloatColorBuffer} | maxSamples=${caps.maxSamples} | swGL=${caps.isSoftwareGl}`
       );
@@ -547,9 +592,8 @@ export function useReactor3D(
       event.preventDefault();
       console.warn("[Reactor3D] WebGL context lost handled with preventDefault.");
       isWebglContextLost.value = true;
-      if (settingsStore.showcaseActive) {
-        settingsStore.requestShowcaseStop();
-      }
+      cancelAllPendingReactorFrameWaiters("WebGL context lost");
+      settingsStore.requestShowcaseStop({ forceSystemStop: true });
       if (animationFrameId !== null) {
         cancelAnimationFrame(animationFrameId);
         animationFrameId = null;
@@ -716,18 +760,57 @@ export function useReactor3D(
       },
     });
 
-    if (import.meta.env?.DEV) {
-      stage1Diagnostics = attachStage1Diagnostics({
-        scene,
-        camera,
-        renderer,
-        materials,
-        lighting,
-        postfx,
-        textureRegistry,
-        onRenderLeaseChange: () => handleVisibilityChange(),
-      });
-    }
+    stage1Diagnostics = attachStage1Diagnostics({
+      scene,
+      camera,
+      renderer,
+      materials,
+      lighting,
+      postfx,
+      textureRegistry,
+      onRenderLeaseChange: () => handleVisibilityChange(),
+    });
+
+    const activeStage1 = stage1Diagnostics;
+    const activeQualityManager = qualityManager;
+    const activePostfx = postfx;
+    const activeTextureRegistry = textureRegistry;
+
+    const validationCapturePort: ReactorValidationCapturePort = {
+      acquireValidationRenderGate: () => activeStage1.acquireValidationRenderGate(),
+      isValidationRenderGateActive: () => activeStage1.isRenderLeaseActive(),
+      acquireQualityWatcherSuppression: () => acquireQualityWatcherSuppression(),
+      isQualityWatcherSuppressed: () => isQualityWatcherSuppressed(),
+      setTransientDiagnosticConfig: (cfg) => {
+        activeQualityManager.setTransientDiagnosticConfig(cfg);
+      },
+      getTransientDiagnosticConfig: () => activeQualityManager.getTransientDiagnosticConfig(),
+      getQualityManagerSnapshot: () => activeQualityManager.getQualityManagerSnapshot(),
+      restoreQualityManagerSnapshot: (snap) => {
+        activeQualityManager.restoreQualityManagerSnapshot(snap);
+        syncAdaptiveTelemetry(snap.activeReason);
+      },
+      getEffectiveGraphicsConfig: () => activeQualityManager.getEffectiveConfig(),
+      getGpuCapabilities: () => activeQualityManager.capabilities,
+      getAntialiasingState: () =>
+        activePostfx.getAntialiasingState?.() ?? {
+          renderTarget1Samples: 0,
+          renderTarget2Samples: 0,
+          renderTarget1TextureType: THREE.UnsignedByteType,
+          renderTarget2TextureType: THREE.UnsignedByteType,
+          fxaaPassEnabled: false,
+        },
+      getActivePbrTier: () => activeTextureRegistry.getActiveTier(),
+      getExpectedPbrTier: (res) => activeTextureRegistry.mapRequestedResolutionToTier(res as any),
+      enterValidationSession: () => activeStage1.enterValidationSession(),
+      applyValidationStageMode: (mode, grayscale) => activeStage1.applyValidationStageMode(mode, grayscale),
+      captureValidationSnapshot: () => activeStage1.captureValidationSnapshot(),
+      exitValidationSession: (snap) => activeStage1.exitValidationSession(snap),
+      isValidationIsolationActive: () => activeStage1.isValidationIsolationActive(),
+      isLazyIsolationHelperAllocated: () => activeStage1.isLazyIsolationHelperAllocated(),
+    };
+
+    unregisterValidationCapturePort = registerReactorValidationCapturePort(validationCapturePort);
 
     // Resize Observer for Stage
     resizeObserver = new ResizeObserver(() => {

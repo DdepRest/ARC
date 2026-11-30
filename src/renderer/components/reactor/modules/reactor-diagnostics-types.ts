@@ -1,8 +1,9 @@
 import type { GraphicsConfig } from '../../../features/settings/logic/graphics-presets';
 import type { GpuCapabilities } from './reactor-gpu-capabilities';
-import type { AdaptiveRuntimeOverrides } from './reactor-quality-manager';
+import type { AdaptiveRuntimeOverrides, QualityManagerStateSnapshot } from './reactor-quality-manager';
 import type { Stage1DiagnosticMode } from './reactor-neutral-only-diagnostic';
 import type { PbrTextureTier } from './reactor-texture-registry';
+import type { ReactorPostFxAntialiasingState } from './reactor-postfx';
 
 export type { Stage1DiagnosticMode };
 export type Stage1ViewPreset = 'default' | 'front' | 'oblique' | 'chamber' | 'materials';
@@ -10,6 +11,28 @@ export type Stage1ViewPreset = 'default' | 'front' | 'oblique' | 'chamber' | 'ma
 export type DiagnosticStageStatus = 'PENDING' | 'PASS' | 'FAIL' | 'CONFIG_DRIFT' | 'SKIPPED';
 export type DiagnosticReportStatus = 'PASS' | 'PARTIAL' | 'FAIL';
 export type WebglRuntimeState = 'available' | 'lost' | 'unavailable';
+
+export interface ReactorValidationCapturePort {
+  acquireValidationRenderGate: () => () => void;
+  isValidationRenderGateActive: () => boolean;
+  acquireQualityWatcherSuppression: () => () => void;
+  isQualityWatcherSuppressed: () => boolean;
+  setTransientDiagnosticConfig: (config: GraphicsConfig | null) => void;
+  getTransientDiagnosticConfig: () => GraphicsConfig | null;
+  getQualityManagerSnapshot: () => QualityManagerStateSnapshot;
+  restoreQualityManagerSnapshot: (snapshot: QualityManagerStateSnapshot) => void;
+  getEffectiveGraphicsConfig: () => GraphicsConfig;
+  getGpuCapabilities: () => GpuCapabilities;
+  getAntialiasingState: () => ReactorPostFxAntialiasingState;
+  getActivePbrTier: () => PbrTextureTier;
+  getExpectedPbrTier: (requestedResolution: number) => PbrTextureTier;
+  enterValidationSession: () => Stage1ManualOverrideSnapshot;
+  applyValidationStageMode: (mode: Stage1DiagnosticMode, grayscale: boolean) => void;
+  captureValidationSnapshot: () => Stage1CapturedFrameSnapshot;
+  exitValidationSession: (snapshot: Stage1ManualOverrideSnapshot) => Stage1RestorationResult;
+  isValidationIsolationActive: () => boolean;
+  isLazyIsolationHelperAllocated: () => boolean;
+}
 
 export interface Stage1ManualOverrideSnapshot {
   activeView: Stage1ViewPreset;

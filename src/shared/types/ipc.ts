@@ -9,6 +9,10 @@ export interface SystemInfo {
   arch: string;
   cores: number;
   memory: number;
+  osRelease?: string;
+  nodeVersion?: string;
+  chromeVersion?: string;
+  electronVersion?: string;
 }
 
 export type {

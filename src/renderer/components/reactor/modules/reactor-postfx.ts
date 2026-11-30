@@ -23,6 +23,14 @@ import {
   resolveGtaoPassSettings,
 } from './reactor-postfx-shaders';
 
+export interface ReactorPostFxAntialiasingState {
+  renderTarget1Samples: number;
+  renderTarget2Samples: number;
+  renderTarget1TextureType: number;
+  renderTarget2TextureType: number;
+  fxaaPassEnabled: boolean;
+}
+
 export interface ReactorPostFX {
   composer: EffectComposer;
   bloomPass: UnrealBloomPass;
@@ -39,6 +47,7 @@ export interface ReactorPostFX {
   updateSize: (width: number, height: number) => void;
   getEffectiveDpr: () => number;
   getEffectiveRenderScale: () => number;
+  getAntialiasingState?: () => ReactorPostFxAntialiasingState;
   dispose: () => void;
 }
 
@@ -334,6 +343,13 @@ export function createReactorPostFX(
     updateSize,
     getEffectiveDpr: () => effectiveDpr,
     getEffectiveRenderScale: () => (adaptiveRenderScale !== null ? adaptiveRenderScale : activeConfig.renderScale),
+    getAntialiasingState: () => ({
+      renderTarget1Samples: Number(composer.renderTarget1?.samples ?? 0),
+      renderTarget2Samples: Number(composer.renderTarget2?.samples ?? 0),
+      renderTarget1TextureType: Number(composer.renderTarget1?.texture?.type ?? THREE.UnsignedByteType),
+      renderTarget2TextureType: Number(composer.renderTarget2?.texture?.type ?? THREE.UnsignedByteType),
+      fxaaPassEnabled: Boolean(fxaaPass?.enabled),
+    }),
     dispose,
   };
 }

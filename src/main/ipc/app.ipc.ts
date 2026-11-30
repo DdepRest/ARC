@@ -155,9 +155,9 @@ export function registerAppIpc() {
     return await StorageManagerService.resetSystemData(parsed.options);
   });
 
-  ipcMain.handle('system:export-diagnostics', async (event) => {
+  ipcMain.handle('system:export-diagnostics', async (event, options?: unknown) => {
     const win = BrowserWindow.fromWebContents(event.sender) || BrowserWindow.getFocusedWindow();
-    return await DiagnosticsService.exportDiagnostics(win);
+    return await DiagnosticsService.exportDiagnostics(win, options);
   });
 
   ipcMain.handle('system:export-archive', async (event) => {

@@ -29,8 +29,9 @@
           <button
             v-if="store.isGraphicsModified"
             type="button"
+            :disabled="isDiagLocked"
             @click="store.resetGraphicsPresetToDefault()"
-            class="px-2.5 py-0.5 rounded-[6px] text-xs font-mono border border-[var(--arc-hairline)] bg-[var(--arc-plane)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer"
+            class="px-2.5 py-0.5 rounded-[6px] text-xs font-mono border border-[var(--arc-hairline)] bg-[var(--arc-plane)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50"
           >
             Сбросить профиль
           </button>
@@ -44,7 +45,7 @@
       <div class="flex flex-wrap items-center self-start shrink-0 gap-2">
         <button
           type="button"
-          :disabled="isSweepRunning || store.showcaseActive"
+          :disabled="isDiagLocked || store.showcaseActive"
           @click="runPresetBenchmark()"
           class="px-3 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[rgba(var(--accent-rgb),0.45)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50"
         >
@@ -76,8 +77,9 @@
         v-for="presetId in presetOrder"
         :key="presetId"
         type="button"
+        :disabled="isDiagLocked"
         @click="handlePresetClick(presetId)"
-        class="flex flex-col justify-between gap-2.5 p-3.5 rounded-[12px] border text-left transition cursor-pointer"
+        class="flex flex-col justify-between gap-2.5 p-3.5 rounded-[12px] border text-left transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         :class="store.graphicsPreset === presetId
           ? 'bg-[var(--arc-selected)] border-[rgba(var(--accent-rgb),0.55)] text-[var(--arc-text-primary)]'
           : 'bg-[var(--arc-input)] border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
@@ -149,8 +151,9 @@
 
       <button
         type="button"
+        :disabled="!store.showcaseActive && isDiagLocked"
         @click="handleShowcaseToggle"
-        class="shrink-0 px-4 py-2 rounded-[10px] text-xs font-mono font-semibold uppercase tracking-wider border transition cursor-pointer"
+        class="shrink-0 px-4 py-2 rounded-[10px] text-xs font-mono font-semibold uppercase tracking-wider border transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         :class="store.showcaseActive
           ? 'bg-[var(--arc-block)] border-[rgba(var(--accent-rgb),0.6)] text-[var(--accent)] hover:bg-[var(--arc-hover)]'
           : 'bg-[var(--arc-selected)] border-[rgba(var(--accent-rgb),0.55)] text-[var(--accent)] hover:bg-[var(--arc-hover)]'"
@@ -212,10 +215,12 @@ import {
   type GraphicsPreset,
 } from '../../../logic/graphics-presets';
 import { useRenderBottleneckDiag } from '../../../composables/useRenderBottleneckDiag';
+import { activeDiagnosticLockOwner } from '../../../logic/diagnostic-execution-lock';
 
 const store = useSettingsStore();
 const uiStore = useUIStore();
 const { isSweepRunning, sweepCurrentPreset, sweepRemainingSec, runPresetBenchmark } = useRenderBottleneckDiag();
+const isDiagLocked = computed(() => isSweepRunning.value || activeDiagnosticLockOwner.value !== null);
 
 const presetOrder = GRAPHICS_PRESET_ORDER;
 const presetMeta = GRAPHICS_PRESET_META;

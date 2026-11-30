@@ -41,6 +41,10 @@ export interface SystemInfo {
   cores: number;
   memory: number;
   usedMemory: number;
+  osRelease?: string;
+  nodeVersion?: string;
+  chromeVersion?: string;
+  electronVersion?: string;
 }
 
 export const useSystemStore = defineStore('system', {

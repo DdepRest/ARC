@@ -391,7 +391,7 @@ contextBridge.exposeInMainWorld('api', {
   getDbStatus: () => ipcRenderer.invoke('system:get-db-status'),
   openDataFolder: () => ipcRenderer.invoke('system:open-data-folder'),
   resetSystem: (options?: { clearModels?: boolean }) => ipcRenderer.invoke('system:reset-data', options),
-  exportDiagnostics: () => ipcRenderer.invoke('system:export-diagnostics'),
+  exportDiagnostics: (options?: any) => ipcRenderer.invoke('system:export-diagnostics', options !== undefined ? plain(options) : undefined),
   exportDataArchive: () => ipcRenderer.invoke('system:export-archive'),
   getAppVersion: () => ipcRenderer.invoke('app:version'),
   checkForUpdates: () => ipcRenderer.invoke('app:check-updates')

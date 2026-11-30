@@ -14,60 +14,29 @@ export type BenchmarkTabMode = 'presets' | 'subsystems';
 export type BenchmarkedPresetId = GraphicsPreset;
 
 export interface StageMeasurement {
-  stage: 1 | 2 | 3 | 4;
-  name: string;
-  configSummary: string;
-  avgFps: number;
-  minFps: number;
-  frameTimeMs: number;
-  p95FrameTimeMs: number;
-  threeUpdateTimeMs: number;
-  drawCalls: number;
-  particleCount: number;
-  cpuPercent: number;
-  gpuPercent: number;
-  samplesCount: number;
-  twoDLinesEnabled: boolean;
-  perimeterPointLightsVisible: boolean;
-  particleTierMode: 'legacy-88' | '3tier-204';
+  stage: 1 | 2 | 3 | 4; name: string; configSummary: string; avgFps: number; minFps: number;
+  frameTimeMs: number; p95FrameTimeMs: number; threeUpdateTimeMs: number; drawCalls: number;
+  particleCount: number; cpuPercent: number; gpuPercent: number; samplesCount: number;
+  twoDLinesEnabled: boolean; perimeterPointLightsVisible: boolean; particleTierMode: 'legacy-88' | '3tier-204';
 }
 
 export interface PresetMeasurement {
-  preset: BenchmarkedPresetId;
-  labelRu: string;
-  configSummary: string;
-  avgFps: number;
-  minFps: number;
-  frameTimeMs: number;
-  p95FrameTimeMs: number;
-  threeUpdateTimeMs: number;
-  drawCalls: number;
-  particleCount: number;
-  cpuPercent: number;
-  gpuPercent: number;
-  samplesCount: number;
+  preset: BenchmarkedPresetId; labelRu: string; configSummary: string; avgFps: number; minFps: number;
+  frameTimeMs: number; p95FrameTimeMs: number; threeUpdateTimeMs: number; drawCalls: number;
+  particleCount: number; cpuPercent: number; gpuPercent: number; samplesCount: number;
 }
 
 export interface DiagnosticSweepReport {
-  timestamp: string;
-  benchmarkMode: BenchmarkTabMode;
-  activeMode: DiagnosticStageMode;
-  activePreset: GraphicsPreset;
-  recommendedPreset: BenchmarkedPresetId;
-  presetVerdict: string;
-  presets: Record<BenchmarkedPresetId, PresetMeasurement>;
-  stages: Record<1 | 2 | 3 | 4, StageMeasurement>;
+  timestamp: string; benchmarkMode: BenchmarkTabMode; activeMode: DiagnosticStageMode;
+  activePreset: GraphicsPreset; recommendedPreset: BenchmarkedPresetId; presetVerdict: string;
+  presets: Record<BenchmarkedPresetId, PresetMeasurement>; stages: Record<1 | 2 | 3 | 4, StageMeasurement>;
   deltas: { fps2vs1: number; ms2vs1: number; fps3vs2: number; ms3vs2: number; fps4vs3: number; ms4vs3: number };
-  bottleneckVerdict: string;
-  appliedProfile: { legacy2dStreams: boolean; perimeterPointLights: boolean; threeTierParticles: boolean; summary: string };
+  bottleneckVerdict: string; appliedProfile: { legacy2dStreams: boolean; perimeterPointLights: boolean; threeTierParticles: boolean; summary: string };
 }
 
 export interface ActiveDiagnosticFlags {
-  overrideActive: boolean;
-  stage: DiagnosticStageMode;
-  enable2dStreams: boolean;
-  enablePerimeterPointLights: boolean;
-  useLegacyParticleBudget: boolean;
+  overrideActive: boolean; stage: DiagnosticStageMode; enable2dStreams: boolean;
+  enablePerimeterPointLights: boolean; useLegacyParticleBudget: boolean;
 }
 
 const STORAGE_KEY = 'arc_render_diag_report_v4';
@@ -82,6 +51,34 @@ const optimalPerimeterLights = ref(false);
 
 interface RawSample {
   fps: number; frameTime: number; threeUpdateTime: number; drawCalls: number; particleCount: number; cpu: number; gpu: number;
+}
+
+export interface RawBottleneckFrameSample {
+  fps: number;
+  frameTime: number;
+  threeUpdateTime: number;
+  drawCalls: number;
+  particleCount: number;
+  cpuLoad: number | null;
+  gpuLoad: number | null;
+}
+
+const rawSampleListeners = new Set<(sample: RawBottleneckFrameSample) => void>();
+
+export function registerBottleneckRawSampleListener(
+  listener: (sample: RawBottleneckFrameSample) => void
+): () => void {
+  rawSampleListeners.add(listener);
+  let removed = false;
+  return () => {
+    if (removed) return;
+    removed = true;
+    rawSampleListeners.delete(listener);
+  };
+}
+
+export function getRegisteredBottleneckRawSampleListenerCount(): number {
+  return rawSampleListeners.size;
 }
 
 const stageSampleBuffers: Record<1 | 2 | 3 | 4, RawSample[]> = { 1: [], 2: [], 3: [], 4: [] };
@@ -134,18 +131,10 @@ function computeDeltas(s: Record<1 | 2 | 3 | 4, StageMeasurement>) {
 }
 
 function chooseRecommendedPreset(p: Record<BenchmarkedPresetId, PresetMeasurement>) {
-  if (p.Ultra && p.Ultra.avgFps >= 57 && p.Ultra.minFps >= 48) {
-    return { recommendedPreset: 'Ultra' as BenchmarkedPresetId, presetVerdict: `Рекомендуемый профиль: «${p.Ultra.labelRu}» — ${p.Ultra.avgFps} FPS (${p.Ultra.frameTimeMs} ms) с максимальным качеством.` };
-  }
-  if (p.Cinematic.avgFps >= 55 && p.Cinematic.minFps >= 45) {
-    return { recommendedPreset: 'Cinematic' as BenchmarkedPresetId, presetVerdict: `Рекомендуемый профиль: «${p.Cinematic.labelRu}» — ${p.Cinematic.avgFps} FPS (${p.Cinematic.frameTimeMs} ms) с полным кинематографичным конвейером.` };
-  }
-  if (p.HighFidelity && p.HighFidelity.avgFps >= 52 && p.HighFidelity.minFps >= 42) {
-    return { recommendedPreset: 'HighFidelity' as BenchmarkedPresetId, presetVerdict: `Рекомендуемый профиль: «${p.HighFidelity.labelRu}» — ${p.HighFidelity.avgFps} FPS (${p.HighFidelity.frameTimeMs} ms).` };
-  }
-  if (p.Balanced.avgFps >= 45 && p.Balanced.minFps >= 36) {
-    return { recommendedPreset: 'Balanced' as BenchmarkedPresetId, presetVerdict: `Оптимальный повседневный профиль: «${p.Balanced.labelRu}» (${p.Balanced.avgFps} FPS / ${p.Balanced.frameTimeMs} ms).` };
-  }
+  if (p.Ultra && p.Ultra.avgFps >= 57 && p.Ultra.minFps >= 48) return { recommendedPreset: 'Ultra' as BenchmarkedPresetId, presetVerdict: `Рекомендуемый профиль: «${p.Ultra.labelRu}» — ${p.Ultra.avgFps} FPS (${p.Ultra.frameTimeMs} ms) с максимальным качеством.` };
+  if (p.Cinematic.avgFps >= 55 && p.Cinematic.minFps >= 45) return { recommendedPreset: 'Cinematic' as BenchmarkedPresetId, presetVerdict: `Рекомендуемый профиль: «${p.Cinematic.labelRu}» — ${p.Cinematic.avgFps} FPS (${p.Cinematic.frameTimeMs} ms) с полным кинематографичным конвейером.` };
+  if (p.HighFidelity && p.HighFidelity.avgFps >= 52 && p.HighFidelity.minFps >= 42) return { recommendedPreset: 'HighFidelity' as BenchmarkedPresetId, presetVerdict: `Рекомендуемый профиль: «${p.HighFidelity.labelRu}» — ${p.HighFidelity.avgFps} FPS (${p.HighFidelity.frameTimeMs} ms).` };
+  if (p.Balanced.avgFps >= 45 && p.Balanced.minFps >= 36) return { recommendedPreset: 'Balanced' as BenchmarkedPresetId, presetVerdict: `Оптимальный повседневный профиль: «${p.Balanced.labelRu}» (${p.Balanced.avgFps} FPS / ${p.Balanced.frameTimeMs} ms).` };
   return { recommendedPreset: 'Eco' as BenchmarkedPresetId, presetVerdict: `Приоритет плавности для текущей GPU: выбран профиль «${p.Eco.labelRu}» (${p.Eco.avgFps} FPS / ${p.Eco.frameTimeMs} ms).` };
 }
 
@@ -153,10 +142,9 @@ function resolveVerdictAndOptimalProfile(s: Record<1 | 2 | 3 | 4, StageMeasureme
   const d = computeDeltas(s);
   const keepAllLights = s[2].avgFps >= 58 && d.fps3vs2 < 3 && Math.abs(d.ms3vs2) < 1.8;
   optimalPerimeterLights.value = keepAllLights;
-  const bottleneckVerdict =
-    d.fps2vs1 >= d.fps3vs2 && d.fps2vs1 > 0
-      ? `Основное узкое место — композитор 2D-canvas (+${d.fps2vs1} FPS / ${d.ms2vs1} ms на Шаге 2); отключение 9 PointLight даёт ещё +${d.fps3vs2} FPS (${d.ms3vs2} ms). Трехслойное поле частиц работает без просадки (${s[4].avgFps} FPS).`
-      : `Основной вклад дала разгрузка PBR-освещения 9 PointLight (+${d.fps3vs2} FPS / ${d.ms3vs2} ms на Шаге 3) при отключении 2D RAF (+${d.fps2vs1} FPS на Шаге 2). Трехслойное поле частиц работает без потерь (${s[4].avgFps} FPS).`;
+  const bottleneckVerdict = d.fps2vs1 >= d.fps3vs2 && d.fps2vs1 > 0
+    ? `Основное узкое место — композитор 2D-canvas (+${d.fps2vs1} FPS / ${d.ms2vs1} ms на Шаге 2); отключение 9 PointLight даёт ещё +${d.fps3vs2} FPS (${d.ms3vs2} ms). Трехслойное поле частиц работает без просадки (${s[4].avgFps} FPS).`
+    : `Основной вклад дала разгрузка PBR-освещения 9 PointLight (+${d.fps3vs2} FPS / ${d.ms3vs2} ms на Шаге 3) при отключении 2D RAF (+${d.fps2vs1} FPS на Шаге 2). Трехслойное поле частиц работает без потерь (${s[4].avgFps} FPS).`;
   const summary = keepAllLights
     ? 'Авто-профиль: 2D-canvas ВЫКЛ · Все 12 PointLight ВКЛ · 3 слоя частиц (204 шт.)'
     : 'Авто-профиль: 2D-canvas ВЫКЛ · 9 периферийных PointLight скрыты (visible=false, emissive +0.12) · 3 слоя частиц';
@@ -207,6 +195,21 @@ function finalizePresetBuffer(presetId: BenchmarkedPresetId) {
 export function recordDiagnosticFrameSample(sample: {
   fps: number; frameTime: number; threeUpdateTime: number; drawCalls: number; particleCount: number; cpuLoad?: number; gpuLoad?: number;
 }) {
+  if (rawSampleListeners.size > 0) {
+    const rawTap: RawBottleneckFrameSample = {
+      fps: sample.fps,
+      frameTime: sample.frameTime,
+      threeUpdateTime: sample.threeUpdateTime,
+      drawCalls: sample.drawCalls,
+      particleCount: sample.particleCount,
+      cpuLoad: typeof sample.cpuLoad === 'number' && Number.isFinite(sample.cpuLoad) ? sample.cpuLoad : null,
+      gpuLoad: typeof sample.gpuLoad === 'number' && Number.isFinite(sample.gpuLoad) ? sample.gpuLoad : null,
+    };
+    for (const listener of [...rawSampleListeners]) {
+      try { listener(rawTap); } catch {}
+    }
+  }
+  if (getDiagnosticLockOwner() === 'unified-gpu-diag') return;
   const raw: RawSample = {
     fps: sample.fps, frameTime: sample.frameTime, threeUpdateTime: sample.threeUpdateTime,
     drawCalls: sample.drawCalls, particleCount: sample.particleCount, cpu: sample.cpuLoad ?? 10, gpu: sample.gpuLoad ?? 18,
@@ -238,7 +241,7 @@ export function setBottleneckStageInternal(stage: DiagnosticStageMode): void {
 }
 
 export function setDiagnosticStage(stage: DiagnosticStageMode) {
-  if (getDiagnosticLockOwner() === 'arc065') return;
+  if (getDiagnosticLockOwner() !== null) return;
   setBottleneckStageInternal(stage);
 }
 
@@ -299,12 +302,8 @@ export async function runPresetBenchmark(): Promise<DiagnosticSweepReport> {
     }
   } finally {
     window.clearInterval(timerId);
-    sweepCurrentPreset.value = null;
-    sweepProgressPercent.value = 100;
-    sweepRemainingSec.value = 0;
-    isSweepRunning.value = false;
+    sweepCurrentPreset.value = null; sweepProgressPercent.value = 100; sweepRemainingSec.value = 0; isSweepRunning.value = false;
     releaseDiagnosticExecutionLock('preset-benchmark');
-
     const finalReport = buildCurrentReport();
     settingsStore.applyGraphicsPreset(finalReport.recommendedPreset);
     persistReport();
@@ -324,10 +323,7 @@ export async function runDiagnosticSweep(): Promise<DiagnosticSweepReport> {
   const prevTab = uiStore.activeTab;
 
   benchmarkTab.value = 'subsystems';
-  isSweepRunning.value = true;
-  sweepProgressPercent.value = 0;
-  sweepRemainingSec.value = 16;
-
+  isSweepRunning.value = true; sweepProgressPercent.value = 0; sweepRemainingSec.value = 16;
   if (uiStore.activeTab !== 'core') uiStore.activeTab = 'core';
   uiStore.showToast('Изоляция узлов рендера (Замеры 1–4, 16 с)...', 'info', 4200);
 
@@ -344,19 +340,16 @@ export async function runDiagnosticSweep(): Promise<DiagnosticSweepReport> {
   try {
     for (const st of stageOrder) {
       sweepCurrentStage.value = st;
-      setDiagnosticStage(st);
+      setBottleneckStageInternal(st);
       await new Promise((resolve) => setTimeout(resolve, stageDurationMs));
       finalizeStageBuffer(st);
     }
   } finally {
     window.clearInterval(timerId);
-    sweepCurrentStage.value = null;
-    sweepProgressPercent.value = 100;
-    sweepRemainingSec.value = 0;
+    sweepCurrentStage.value = null; sweepProgressPercent.value = 100; sweepRemainingSec.value = 0;
     setBottleneckStageInternal('auto');
     isSweepRunning.value = false;
     releaseDiagnosticExecutionLock('bottleneck-sweep');
-
     const finalReport = buildCurrentReport();
     if (settingsStore.graphicsConfig) {
       (settingsStore.graphicsConfig as any).legacy2dBackgroundStreams = finalReport.appliedProfile.legacy2dStreams;
@@ -369,7 +362,7 @@ export async function runDiagnosticSweep(): Promise<DiagnosticSweepReport> {
   return buildCurrentReport();
 }
 
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && import.meta.env?.DEV) {
   (window as any).__arcDiag = {
     setStage: (stage: DiagnosticStageMode) => { setDiagnosticStage(stage); return getActiveDiagnosticFlags(); },
     getStage: () => activeStage.value,

@@ -49,7 +49,7 @@
           </span>
         </button>
 
-        <div v-show="advancedOpen" class="border-t border-[var(--arc-hairline)] p-4 sm:p-5 flex flex-col gap-6">
+        <fieldset :disabled="isDiagLocked" v-show="advancedOpen" class="border-t border-[var(--arc-hairline)] p-4 sm:p-5 flex flex-col gap-6 disabled:opacity-60">
           <SettingsBlock title="Сглаживание, разрешение и адаптивность" subtitle="MSAA, FXAA, DPR, масштаб буфера и защита 60 FPS">
             <SettingsRow id="system.gfx.adaptive" label="Адаптивное управление производительностью" description="Автоматическое ступенчатое снижение нагрузки при просадках FPS ниже 55 с возвратом при стабильных 60 FPS." data-search="адаптивное качество авто fps adaptive performance фиксированное">
               <ArcToggle v-model="store.autoAdjustGraphics" />
@@ -60,9 +60,9 @@
                   v-for="opt in msaaOptions"
                   :key="opt.value"
                   type="button"
-                  :disabled="!isMsaaTierSelectable(opt.value)"
+                  :disabled="isDiagLocked || !isMsaaTierSelectable(opt.value)"
                   :title="msaaTierTitle(opt.value)"
-                  @click="isMsaaTierSelectable(opt.value) && store.updateGraphicsParam('msaaSamples', opt.value)"
+                  @click="!isDiagLocked && isMsaaTierSelectable(opt.value) && store.updateGraphicsParam('msaaSamples', opt.value)"
                   class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   :class="btnClass(cfg.msaaSamples === opt.value)"
                 >
@@ -71,16 +71,16 @@
               </div>
             </SettingsRow>
             <SettingsRow id="system.gfx.fxaa" label="Экранное пост-сглаживание (FXAA)" description="Проход сглаживания высококонтрастных кромок после OutputPass в пространстве sRGB." data-search="fxaa пост сглаживание шейдер блики контуры">
-              <ArcToggle :modelValue="cfg.fxaaEnabled" @update:modelValue="(val: boolean) => store.updateGraphicsParam('fxaaEnabled', val)" />
+              <ArcToggle :modelValue="cfg.fxaaEnabled" @update:modelValue="(val: boolean) => !isDiagLocked && store.updateGraphicsParam('fxaaEnabled', val)" />
             </SettingsRow>
             <SettingsRow id="system.gfx.dpr" label="Плотность пикселей (Target DPR)" description="Базовая плотность пикселей WebGL-буфера для чёткости тонких колец и логотипа." data-search="dpr плотность пикселей четкость разрешение">
               <div class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-                <button v-for="opt in dprOptions" :key="String(opt.value)" type="button" @click="store.updateGraphicsParam('targetDpr', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.targetDpr === opt.value)">{{ opt.label }}</button>
+                <button v-for="opt in dprOptions" :key="String(opt.value)" type="button" :disabled="isDiagLocked" @click="store.updateGraphicsParam('targetDpr', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.targetDpr === opt.value)">{{ opt.label }}</button>
               </div>
             </SettingsRow>
             <SettingsRow id="system.gfx.render_scale" label="Масштаб внутреннего рендера (Render Scale)" description="Множитель разрешения буфера рендера (75% — экономия fillrate, 125% — суперсэмплинг)." data-search="render scale масштаб рендера разрешение 75 85 95 100 115 125">
               <div class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-                <button v-for="scale in renderScaleOptions" :key="scale" type="button" @click="store.updateGraphicsParam('renderScale', scale)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.renderScale === scale)">{{ Math.round(scale * 100) }}%</button>
+                <button v-for="scale in renderScaleOptions" :key="scale" type="button" :disabled="isDiagLocked" @click="store.updateGraphicsParam('renderScale', scale)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.renderScale === scale)">{{ Math.round(scale * 100) }}%</button>
               </div>
             </SettingsRow>
           </SettingsBlock>
@@ -88,25 +88,25 @@
           <SettingsBlock title="PBR-материалы, текстуры и студийный PMREM" subtitle="Разрешение процедурных карт, фильтрация и студийная карта отражений">
             <SettingsRow id="system.gfx.tex_res" label="Разрешение PBR-карт материалов" description="Тир генерации карт Albedo / Normal / Roughness / AO для титана, карбона и керамики." data-search="текстуры pbr разрешение 256 512 1024 2048 normal roughness">
               <div class="inline-flex gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-                <button v-for="res in texResOptions" :key="res" type="button" @click="store.updateGraphicsParam('textureResolution', res)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.textureResolution === res)">{{ res }}</button>
+                <button v-for="res in texResOptions" :key="res" type="button" :disabled="isDiagLocked" @click="store.updateGraphicsParam('textureResolution', res)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.textureResolution === res)">{{ res }}</button>
               </div>
             </SettingsRow>
             <SettingsRow id="system.gfx.anisotropy" label="Анизотропная фильтрация (Anisotropic)" description="Чёткость логотипа A.R.C. и металлических фасок под острыми углами." data-search="анизотропная фильтрация текстур декали логотип 1x 4x 8x 16x">
               <div class="inline-flex gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-                <button v-for="aniso in ([1, 2, 4, 8, 16] as const)" :key="aniso" type="button" @click="store.updateGraphicsParam('anisotropy', aniso)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.anisotropy === aniso)">{{ aniso }}x</button>
+                <button v-for="aniso in ([1, 2, 4, 8, 16] as const)" :key="aniso" type="button" :disabled="isDiagLocked" @click="store.updateGraphicsParam('anisotropy', aniso)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.anisotropy === aniso)">{{ aniso }}x</button>
               </div>
             </SettingsRow>
             <SettingsRow id="system.gfx.trilinear" label="Трилинейная фильтрация мипмапов" description="Плавная фильтрация без муара при вращении деталей." data-search="трилинейная фильтрация мипмапы trilinear mipmaps">
-              <ArcToggle :modelValue="cfg.trilinearFiltering" @update:modelValue="(val: boolean) => store.updateGraphicsParam('trilinearFiltering', val)" />
+              <ArcToggle :modelValue="cfg.trilinearFiltering" @update:modelValue="(val: boolean) => !isDiagLocked && store.updateGraphicsParam('trilinearFiltering', val)" />
             </SettingsRow>
             <SettingsRow id="system.gfx.pmrem" label="Качество студийного PMREM-окружения" description="Уровень детализации и мягких софтбокс-отражений на титане и оптическом стекле." data-search="pmrem отражения софтбокс окружение environment">
               <div class="inline-flex gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-                <button v-for="opt in pmremOptions" :key="opt.value" type="button" @click="store.updateGraphicsParam('pmremQuality', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.pmremQuality === opt.value)">{{ opt.label }}</button>
+                <button v-for="opt in pmremOptions" :key="opt.value" type="button" :disabled="isDiagLocked" @click="store.updateGraphicsParam('pmremQuality', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.pmremQuality === opt.value)">{{ opt.label }}</button>
               </div>
             </SettingsRow>
             <SettingsRow id="system.gfx.env_intensity" label="Интенсивность металлических отражений" description="Яркость студийных бликов на титановом шасси и кромках." data-search="интенсивность отражений envmap блеск металл">
               <div class="w-52 shrink-0">
-                <ArcSlider :model-value="cfg.envMapIntensity" :min="50" :max="150" :step="5" unit="%" :show-value="true" @update:model-value="(val: number) => store.updateGraphicsParam('envMapIntensity', val)" />
+                <ArcSlider :model-value="cfg.envMapIntensity" :min="50" :max="150" :step="5" unit="%" :disabled="isDiagLocked" :show-value="true" @update:model-value="(val: number) => !isDiagLocked && store.updateGraphicsParam('envMapIntensity', val)" />
               </div>
             </SettingsRow>
           </SettingsBlock>
@@ -114,48 +114,48 @@
           <SettingsBlock title="Освещение, тени, GTAO и пост-обработка" subtitle="Ambient Occlusion, мягкие тени, калиброванный Bloom и цветокоррекция">
             <SettingsRow id="system.gfx.ao" label="Контактное затенение (Ambient Occlusion / GTAO)" description="Затенение механических стыков и углублений корпуса на половинном разрешении." data-search="ao gtao ssao затенение стыки глубина">
               <div class="inline-flex gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-                <button v-for="opt in aoOptions" :key="opt.value" type="button" @click="store.updateGraphicsParam('aoMode', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.aoMode === opt.value)">{{ opt.label }}</button>
+                <button v-for="opt in aoOptions" :key="opt.value" type="button" :disabled="isDiagLocked" @click="store.updateGraphicsParam('aoMode', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.aoMode === opt.value)">{{ opt.label }}</button>
               </div>
             </SettingsRow>
             <SettingsRow id="system.gfx.shadows" label="Тени студийного Key-света (Shadow Map)" description="Контролируемые мягкие PCF-тени только от главного источника для читаемого рельефа." data-search="тени shadows pcf shadow map key light">
               <div class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-                <button v-for="opt in shadowOptions" :key="opt.value" type="button" @click="store.updateGraphicsParam('shadowQuality', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.shadowQuality === opt.value)">{{ opt.label }}</button>
+                <button v-for="opt in shadowOptions" :key="opt.value" type="button" :disabled="isDiagLocked" @click="store.updateGraphicsParam('shadowQuality', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.shadowQuality === opt.value)">{{ opt.label }}</button>
               </div>
             </SettingsRow>
             <SettingsRow id="system.gfx.bloom" label="Оптическое свечение (Unreal Bloom Pass)" description="Калиброванный ореол вокруг плазменных трубок без засветки корпуса и логотипа." data-search="unreal bloom свечение неон ореол пост обработка">
-              <ArcToggle :modelValue="cfg.bloomEnabled" @update:modelValue="(val: boolean) => store.updateGraphicsParam('bloomEnabled', val)" />
+              <ArcToggle :modelValue="cfg.bloomEnabled" @update:modelValue="(val: boolean) => !isDiagLocked && store.updateGraphicsParam('bloomEnabled', val)" />
             </SettingsRow>
             <SettingsRow id="system.gfx.bloom_strength" label="Сила и радиус свечения (Bloom Strength / Radius)" description="Интенсивность и ширина оптического ореола." data-search="сила радиус свечения bloom strength radius">
               <div class="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
-                <div class="w-44"><ArcSlider :model-value="cfg.bloomStrength" :min="50" :max="150" :step="5" unit="%" :disabled="!cfg.bloomEnabled" :show-value="true" @update:model-value="(val: number) => store.updateGraphicsParam('bloomStrength', val)" /></div>
-                <div class="w-44"><ArcSlider :model-value="cfg.bloomRadius" :min="0.2" :max="0.8" :step="0.05" :disabled="!cfg.bloomEnabled" :show-value="true" :format-value="(val: number) => val.toFixed(2)" @update:model-value="(val: number) => store.updateGraphicsParam('bloomRadius', val)" /></div>
+                <div class="w-44"><ArcSlider :model-value="cfg.bloomStrength" :min="50" :max="150" :step="5" unit="%" :disabled="isDiagLocked || !cfg.bloomEnabled" :show-value="true" @update:model-value="(val: number) => !isDiagLocked && store.updateGraphicsParam('bloomStrength', val)" /></div>
+                <div class="w-44"><ArcSlider :model-value="cfg.bloomRadius" :min="0.2" :max="0.8" :step="0.05" :disabled="isDiagLocked || !cfg.bloomEnabled" :show-value="true" :format-value="(val: number) => val.toFixed(2)" @update:model-value="(val: number) => !isDiagLocked && store.updateGraphicsParam('bloomRadius', val)" /></div>
               </div>
             </SettingsRow>
             <SettingsRow id="system.gfx.bloom_threshold" label="Порог отсечения свечения (Bloom Threshold)" description="Более высокий порог оставляет корпус чистым, подсвечивая только эмиссионное ядро." data-search="порог bloom threshold засветка">
               <div class="w-52 shrink-0">
-                <ArcSlider :model-value="cfg.bloomThreshold" :min="0.35" :max="0.85" :step="0.02" :disabled="!cfg.bloomEnabled" :show-value="true" :format-value="(val: number) => val.toFixed(2)" @update:model-value="(val: number) => store.updateGraphicsParam('bloomThreshold', val)" />
+                <ArcSlider :model-value="cfg.bloomThreshold" :min="0.35" :max="0.85" :step="0.02" :disabled="isDiagLocked || !cfg.bloomEnabled" :show-value="true" :format-value="(val: number) => val.toFixed(2)" @update:model-value="(val: number) => !isDiagLocked && store.updateGraphicsParam('bloomThreshold', val)" />
               </div>
             </SettingsRow>
             <SettingsRow id="system.gfx.volumetric" label="Объёмные лучи и кинематографичная цветокоррекция" description="Тонкие лучи за корпусом реактора, мягкий контраст и виньетирование." data-search="лучи volumetric цветокоррекция color grading виньетка">
               <div class="flex items-center gap-4">
                 <label class="inline-flex items-center gap-2 text-xs text-[var(--arc-text-secondary)]">
                   <span>Лучи</span>
-                  <ArcToggle :modelValue="cfg.volumetricRays" @update:modelValue="(val: boolean) => store.updateGraphicsParam('volumetricRays', val)" />
+                  <ArcToggle :modelValue="cfg.volumetricRays" @update:modelValue="(val: boolean) => !isDiagLocked && store.updateGraphicsParam('volumetricRays', val)" />
                 </label>
                 <label class="inline-flex items-center gap-2 text-xs text-[var(--arc-text-secondary)]">
                   <span>Грейдинг</span>
-                  <ArcToggle :modelValue="cfg.colorGrading" @update:modelValue="(val: boolean) => store.updateGraphicsParam('colorGrading', val)" />
+                  <ArcToggle :modelValue="cfg.colorGrading" @update:modelValue="(val: boolean) => !isDiagLocked && store.updateGraphicsParam('colorGrading', val)" />
                 </label>
               </div>
             </SettingsRow>
             <SettingsRow id="system.gfx.color_buffer" label="Точность цветового буфера (HDR Framebuffer)" description="16-bit HalfFloat устраняет banding в тёмных градиентах (с авто-фолбэком при отсутствии поддержки GPU)." data-search="halffloat hdr глубина цвета 16 bit 8 bit буфер">
               <div class="inline-flex gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-                <button v-for="opt in bufferOptions" :key="opt.value" type="button" @click="store.updateGraphicsParam('colorBufferPrecision', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.colorBufferPrecision === opt.value)">{{ opt.label }}</button>
+                <button v-for="opt in bufferOptions" :key="opt.value" type="button" :disabled="isDiagLocked" @click="store.updateGraphicsParam('colorBufferPrecision', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.colorBufferPrecision === opt.value)">{{ opt.label }}</button>
               </div>
             </SettingsRow>
             <SettingsRow id="system.gfx.point_lights" label="Контур динамического освещения" description="Количество активных динамических источников света ядра и периметра." data-search="точечный свет point lights освещение контур">
               <div class="inline-flex gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-                <button v-for="opt in lightOptions" :key="opt.value" type="button" @click="store.updateGraphicsParam('dynamicPointLights', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.dynamicPointLights === opt.value)">{{ opt.label }}</button>
+                <button v-for="opt in lightOptions" :key="opt.value" type="button" :disabled="isDiagLocked" @click="store.updateGraphicsParam('dynamicPointLights', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.dynamicPointLights === opt.value)">{{ opt.label }}</button>
               </div>
             </SettingsRow>
           </SettingsBlock>
@@ -165,11 +165,11 @@
               <div class="flex items-center gap-4">
                 <label class="inline-flex items-center gap-2 text-xs text-[var(--arc-text-secondary)]">
                   <span>Плазма</span>
-                  <ArcToggle :modelValue="cfg.glslPlasmaShader" @update:modelValue="(val: boolean) => store.updateGraphicsParam('glslPlasmaShader', val)" />
+                  <ArcToggle :modelValue="cfg.glslPlasmaShader" @update:modelValue="(val: boolean) => !isDiagLocked && store.updateGraphicsParam('glslPlasmaShader', val)" />
                 </label>
                 <label class="inline-flex items-center gap-2 text-xs text-[var(--arc-text-secondary)]">
                   <span>Гармоники</span>
-                  <ArcToggle :modelValue="cfg.sphericalHarmonics" @update:modelValue="(val: boolean) => store.updateGraphicsParam('sphericalHarmonics', val)" />
+                  <ArcToggle :modelValue="cfg.sphericalHarmonics" @update:modelValue="(val: boolean) => !isDiagLocked && store.updateGraphicsParam('sphericalHarmonics', val)" />
                 </label>
               </div>
             </SettingsRow>
@@ -177,25 +177,25 @@
               <div class="flex flex-wrap items-center gap-4">
                 <label class="inline-flex items-center gap-2 text-xs text-[var(--arc-text-secondary)]">
                   <span>Инерция</span>
-                  <ArcToggle :modelValue="cfg.springPhysics" @update:modelValue="(val: boolean) => store.updateGraphicsParam('springPhysics', val)" />
+                  <ArcToggle :modelValue="cfg.springPhysics" @update:modelValue="(val: boolean) => !isDiagLocked && store.updateGraphicsParam('springPhysics', val)" />
                 </label>
                 <label class="inline-flex items-center gap-2 text-xs text-[var(--arc-text-secondary)]">
                   <span>Импульсы</span>
-                  <ArcToggle :modelValue="cfg.shockwavesEnabled" @update:modelValue="(val: boolean) => store.updateGraphicsParam('shockwavesEnabled', val)" />
+                  <ArcToggle :modelValue="cfg.shockwavesEnabled" @update:modelValue="(val: boolean) => !isDiagLocked && store.updateGraphicsParam('shockwavesEnabled', val)" />
                 </label>
                 <label class="inline-flex items-center gap-2 text-xs text-[var(--arc-text-secondary)]">
                   <span>Аудио 3-band</span>
-                  <ArcToggle :modelValue="cfg.spatialAudioBands" @update:modelValue="(val: boolean) => store.updateGraphicsParam('spatialAudioBands', val)" />
+                  <ArcToggle :modelValue="cfg.spatialAudioBands" @update:modelValue="(val: boolean) => !isDiagLocked && store.updateGraphicsParam('spatialAudioBands', val)" />
                 </label>
               </div>
             </SettingsRow>
             <SettingsRow id="system.gfx.particles" label="Плотность частиц, искр и квантовой пыли" description="Доля активных частиц вокруг реактора (0% — отключено, 100% — полный объём)." data-search="плотность частиц искры пыль particles">
               <div class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-                <button v-for="opt in particleOptions" :key="opt.value" type="button" @click="store.updateGraphicsParam('particleDensity', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.particleDensity === opt.value)">{{ opt.label }}</button>
+                <button v-for="opt in particleOptions" :key="opt.value" type="button" :disabled="isDiagLocked" @click="store.updateGraphicsParam('particleDensity', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.particleDensity === opt.value)">{{ opt.label }}</button>
               </div>
             </SettingsRow>
           </SettingsBlock>
-        </div>
+        </fieldset>
       </div>
     </div>
   </section>
@@ -205,6 +205,7 @@
 import { ref, computed, watch } from 'vue';
 import { useSettingsStore } from '../../../stores/settings.store';
 import { GRAPHICS_PRESET_META } from '../../../logic/graphics-presets';
+import { activeDiagnosticLockOwner } from '../../../logic/diagnostic-execution-lock';
 import SettingsSectionHeader from '../../SettingsSectionHeader.vue';
 import SettingsGroup from '../../primitives/SettingsGroup.vue';
 import SettingsSummaryStrip, { type SummaryStripItem } from '../../primitives/SettingsSummaryStrip.vue';
@@ -218,6 +219,7 @@ import { Layers, ChevronDown } from 'lucide-vue-next';
 const store = useSettingsStore();
 const cfg = computed(() => store.graphicsConfig);
 const advancedOpen = ref(false);
+const isDiagLocked = computed(() => activeDiagnosticLockOwner.value !== null);
 
 // Auto-expand accordion when deep-linked from settings search
 watch(

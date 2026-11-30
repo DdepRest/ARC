@@ -99,7 +99,11 @@ export function registerSystemIpc() {
       cpu: base.cpu,
       cores: base.cores,
       memory: Math.round(totalMem / (1024 * 1024 * 1024)), // GB
-      usedMemory: Math.round(usedMem / (1024 * 1024 * 1024))
+      usedMemory: Math.round(usedMem / (1024 * 1024 * 1024)),
+      osRelease: os.release(),
+      nodeVersion: process.versions.node || '',
+      chromeVersion: process.versions.chrome || '',
+      electronVersion: process.versions.electron || ''
     };
   });
 

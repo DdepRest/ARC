@@ -345,31 +345,42 @@ export class DiagnosticsService {
     };
   }
 
-  /** Show native save dialog and write formatted report JSON. */
+  /** Show native save dialog and write formatted report JSON or validated ARC-068 HTML. */
   public static async exportDiagnostics(
-    parentWindow?: BrowserWindow | null
-  ): Promise<{ success: boolean; filePath?: string; canceled?: boolean; error?: string }> {
+    parentWindow?: BrowserWindow | null,
+    exportRequest?: unknown
+  ): Promise<{ success: boolean; exportedFormat?: 'json' | 'html'; filePath?: string; canceled?: boolean; error?: string }> {
     try {
+      if (exportRequest !== undefined && exportRequest !== null) {
+        const { prepareValidatedHtmlReportExport } = await import('../../shared/diagnostics/unified-gpu-report-html');
+        const prepared = prepareValidatedHtmlReportExport(exportRequest);
+        if (prepared.valid === false) return { success: false, error: prepared.error };
+        const dlgOpts = {
+          title: 'Экспорт HTML-отчёта диагностики GPU и 3D-реактора (ARC-068)',
+          defaultPath: prepared.safeFilename,
+          filters: [{ name: 'HTML Diagnostic Report', extensions: ['html'] }],
+        };
+        const res = parentWindow && !parentWindow.isDestroyed()
+          ? await dialog.showSaveDialog(parentWindow, dlgOpts)
+          : await dialog.showSaveDialog(dlgOpts);
+        if (res.canceled || !res.filePath) return { success: false, canceled: true };
+        await fs.promises.writeFile(res.filePath, prepared.html, 'utf-8');
+        return { success: true, exportedFormat: 'html' };
+      }
+
       const report = await this.collectReport();
       const dateStr = new Date().toISOString().replace(/[:.]/g, '-');
-      const defaultFilename = `arc-diagnostics-${dateStr}.json`;
-
       const options = {
         title: 'Экспорт отчета диагностики A.R.C.',
-        defaultPath: defaultFilename,
+        defaultPath: `arc-diagnostics-${dateStr}.json`,
         filters: [{ name: 'JSON Diagnostics', extensions: ['json'] }]
       };
-
       const result = parentWindow && !parentWindow.isDestroyed()
         ? await dialog.showSaveDialog(parentWindow, options)
         : await dialog.showSaveDialog(options);
-
-      if (result.canceled || !result.filePath) {
-        return { success: false, canceled: true };
-      }
-
+      if (result.canceled || !result.filePath) return { success: false, canceled: true };
       await fs.promises.writeFile(result.filePath, JSON.stringify(report, null, 2), 'utf-8');
-      return { success: true, filePath: result.filePath };
+      return { success: true, exportedFormat: 'json', filePath: result.filePath };
     } catch (err: any) {
       logger.error('[Diagnostics] Failed to export diagnostics:', err);
       return { success: false, error: err?.message || String(err) };

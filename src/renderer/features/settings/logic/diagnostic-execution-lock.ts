@@ -1,9 +1,16 @@
+import { ref, readonly, type Ref } from 'vue';
+
 export type DiagnosticLockOwner =
   | 'arc065'
   | 'preset-benchmark'
-  | 'bottleneck-sweep';
+  | 'bottleneck-sweep'
+  | 'unified-gpu-diag';
 
 let currentLockOwner: DiagnosticLockOwner | null = null;
+const lockOwnerRef = ref<DiagnosticLockOwner | null>(null);
+
+export const activeDiagnosticLockOwner: Readonly<Ref<DiagnosticLockOwner | null>> =
+  readonly(lockOwnerRef);
 
 /**
  * Attempts to acquire the shared diagnostic execution lock.
@@ -17,6 +24,7 @@ export function tryAcquireDiagnosticExecutionLock(
     return false;
   }
   currentLockOwner = owner;
+  lockOwnerRef.value = owner;
   return true;
 }
 
@@ -29,6 +37,7 @@ export function releaseDiagnosticExecutionLock(
 ): void {
   if (currentLockOwner === owner) {
     currentLockOwner = null;
+    lockOwnerRef.value = null;
   }
 }
 
@@ -38,3 +47,4 @@ export function releaseDiagnosticExecutionLock(
 export function getDiagnosticLockOwner(): DiagnosticLockOwner | null {
   return currentLockOwner;
 }
+

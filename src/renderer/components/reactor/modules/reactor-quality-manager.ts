@@ -23,15 +23,9 @@ import type { ReactorPostFX } from './reactor-postfx';
 export type IntentionalThrottleReason = 'none' | 'high_compute_load' | 'eco_idle' | 'user_target_fps_sub60';
 
 export interface AdaptiveFrameSampleInput {
-  fps: number;
-  threeUpdateTimeMs: number;
-  nowMs: number;
-  autoAdjustGraphics: boolean;
-  isDiagnosticActive: boolean;
-  isHighComputeLoad: boolean;
-  isEcoIdleThrottled: boolean;
-  expectedTargetFps: number;
-  intentionalThrottleReason: IntentionalThrottleReason;
+  fps: number; threeUpdateTimeMs: number; nowMs: number; autoAdjustGraphics: boolean;
+  isDiagnosticActive: boolean; isHighComputeLoad: boolean; isEcoIdleThrottled: boolean;
+  expectedTargetFps: number; intentionalThrottleReason: IntentionalThrottleReason;
 }
 
 export interface AdaptiveRuntimeOverrides {
@@ -50,11 +44,22 @@ export interface AdaptiveRuntimeOverrides {
   particleDensityCap?: GraphicsConfig['particleDensity'] | null;
 }
 
+export interface QualityManagerStateSnapshot {
+  baseConfig: GraphicsConfig; showcaseOverrideActive: boolean;
+  transientDiagnosticConfig: GraphicsConfig | null; currentStep: number;
+  adaptiveOverrides: AdaptiveRuntimeOverrides; lowFpsStreak: number; highFpsStreak: number;
+  activeReason: string | null; remainingWarmupMs: number; remainingCooldownMs: number;
+}
+
 export interface GraphicsQualityManager {
   readonly capabilities: GpuCapabilities;
   readonly textureRegistry: ReactorTextureRegistry;
   applyBaseConfig: (rawConfig: GraphicsConfig) => void;
   setShowcaseOverride: (active: boolean) => void;
+  setTransientDiagnosticConfig: (config: GraphicsConfig | null) => void;
+  getTransientDiagnosticConfig: () => GraphicsConfig | null;
+  getQualityManagerSnapshot: () => QualityManagerStateSnapshot;
+  restoreQualityManagerSnapshot: (snapshot: QualityManagerStateSnapshot) => void;
   setAdaptiveOverrides: (overrides: AdaptiveRuntimeOverrides) => void;
   getAdaptiveOverrides: () => AdaptiveRuntimeOverrides;
   getEffectiveConfig: () => GraphicsConfig;
@@ -104,58 +109,33 @@ export function buildOverridesForDegradationStep(
   caps: GpuCapabilities
 ): AdaptiveRuntimeOverrides {
   if (step <= 0) return {};
-
   const step1Bloom = stepDownInList(sanitizedBase.bloomResolutionScale, BLOOM_SCALES);
   if (step === 1) return { dofEnabled: false, volumetricRays: false, bloomResolutionScale: step1Bloom };
 
   const step2Shadow = stepDownInList(sanitizedBase.shadowQuality, SHADOW_ORDER);
   const step2RenderScale: GraphicsConfig['renderScale'] =
-    sanitizedBase.renderScale <= 0.85
-      ? sanitizedBase.renderScale
-      : stepDownInList(sanitizedBase.renderScale, NORMAL_RENDER_SCALES);
-
+    sanitizedBase.renderScale <= 0.85 ? sanitizedBase.renderScale : stepDownInList(sanitizedBase.renderScale, NORMAL_RENDER_SCALES);
   if (step === 2) {
-    return {
-      dofEnabled: false,
-      volumetricRays: false,
-      bloomResolutionScale: step1Bloom,
-      shadowQuality: step2Shadow,
-      renderScale: step2RenderScale,
-    };
+    return { dofEnabled: false, volumetricRays: false, bloomResolutionScale: step1Bloom, shadowQuality: step2Shadow, renderScale: step2RenderScale };
   }
 
   const step3Ao = stepDownInList(sanitizedBase.aoMode, AO_ORDER);
   const step3Msaa = stepDownMsaaOneNotch(sanitizedBase.msaaSamples, sanitizedBase.colorBufferPrecision, caps);
-
   if (step === 3) {
     return {
-      dofEnabled: false,
-      volumetricRays: false,
-      bloomResolutionScale: step1Bloom,
-      shadowQuality: step2Shadow,
-      renderScale: step2RenderScale,
-      aoMode: step3Ao,
-      msaaSamples: step3Msaa,
-      fxaaEnabled: step3Msaa === 0 ? true : undefined,
+      dofEnabled: false, volumetricRays: false, bloomResolutionScale: step1Bloom, shadowQuality: step2Shadow,
+      renderScale: step2RenderScale, aoMode: step3Ao, msaaSamples: step3Msaa, fxaaEnabled: step3Msaa === 0 ? true : undefined,
     };
   }
 
-  // Step 4: Emergency 60 FPS floor (renderScale may drop to 0.75)
-  const emergencyScale: GraphicsConfig['renderScale'] =
-    sanitizedBase.renderScale < 0.75 ? sanitizedBase.renderScale : 0.75;
+  const emergencyScale: GraphicsConfig['renderScale'] = sanitizedBase.renderScale < 0.75 ? sanitizedBase.renderScale : 0.75;
   return {
-    dofEnabled: false,
-    volumetricRays: false,
-    bloomResolutionScale: 0.35,
-    shadowQuality: 'off',
-    aoMode: 'off',
-    renderScale: emergencyScale,
-    msaaSamples: 0,
-    fxaaEnabled: true,
-    dynamicPointLights: 'eco',
-    particleDensityCap: 25,
+    dofEnabled: false, volumetricRays: false, bloomResolutionScale: 0.35, shadowQuality: 'off', aoMode: 'off',
+    renderScale: emergencyScale, msaaSamples: 0, fxaaEnabled: true, dynamicPointLights: 'eco', particleDensityCap: 25,
   };
 }
+
+const getNowMs = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
 export function createGraphicsQualityManager(params: {
   renderer: THREE.WebGLRenderer;
@@ -166,20 +146,21 @@ export function createGraphicsQualityManager(params: {
   textureRegistry: ReactorTextureRegistry;
   initialConfig: GraphicsConfig;
   capabilities?: GpuCapabilities;
+  studioEnv?: ReactorStudioEnvironment;
   onCapabilitiesDetected?: (caps: GpuCapabilities) => void;
 }): GraphicsQualityManager {
   const { renderer, scene, materials, lighting, postfx, textureRegistry } = params;
   const capabilities = params.capabilities ?? detectGpuCapabilities(renderer);
   params.onCapabilitiesDetected?.(capabilities);
 
-  const studioEnv: ReactorStudioEnvironment = createReactorStudioEnvironment(renderer, scene);
+  const studioEnv: ReactorStudioEnvironment = params.studioEnv ?? createReactorStudioEnvironment(renderer, scene);
 
   let baseConfig: GraphicsConfig = cloneGraphicsConfig(params.initialConfig);
   let showcaseOverrideActive = false;
+  let transientDiagnosticConfig: GraphicsConfig | null = null;
   let adaptiveOverrides: AdaptiveRuntimeOverrides = {};
   let effectiveConfig: GraphicsConfig = sanitizeConfigForCapabilities(baseConfig, capabilities);
   let disposed = false;
-
   let currentStep = 0;
   let lowFpsStreak = 0;
   let highFpsStreak = 0;
@@ -187,61 +168,45 @@ export function createGraphicsQualityManager(params: {
   let cooldownUntilMs = 0;
   let activeReason: string | null = null;
 
-  const getSanitizedSource = (): GraphicsConfig =>
-    sanitizeConfigForCapabilities(
-      showcaseOverrideActive ? cloneGraphicsConfig(SHOWCASE_CONFIG_OVERRIDE) : baseConfig,
-      capabilities
-    );
+  const getSanitizedSource = (): GraphicsConfig => {
+    const rawSource =
+      transientDiagnosticConfig !== null
+        ? cloneGraphicsConfig(transientDiagnosticConfig)
+        : showcaseOverrideActive
+          ? cloneGraphicsConfig(SHOWCASE_CONFIG_OVERRIDE)
+          : baseConfig;
+    return sanitizeConfigForCapabilities(rawSource, capabilities);
+  };
 
   const computeEffectiveConfig = (): GraphicsConfig => {
     const safe = getSanitizedSource();
+    if (transientDiagnosticConfig !== null) return safe;
     if (adaptiveOverrides.dofEnabled === false) safe.dofEnabled = false;
-    if (adaptiveOverrides.volumetricRays === false || adaptiveOverrides.disableVolumetricRays) {
-      safe.volumetricRays = false;
-    }
-    if (
-      adaptiveOverrides.bloomResolutionScale != null &&
-      adaptiveOverrides.bloomResolutionScale < safe.bloomResolutionScale
-    ) {
+    if (adaptiveOverrides.volumetricRays === false || adaptiveOverrides.disableVolumetricRays) safe.volumetricRays = false;
+    if (adaptiveOverrides.bloomResolutionScale != null && adaptiveOverrides.bloomResolutionScale < safe.bloomResolutionScale) {
       safe.bloomResolutionScale = adaptiveOverrides.bloomResolutionScale;
     }
     if (adaptiveOverrides.shadowQuality != null) {
       const targetIdx = SHADOW_ORDER.indexOf(adaptiveOverrides.shadowQuality);
-      if (targetIdx >= 0 && targetIdx < SHADOW_ORDER.indexOf(safe.shadowQuality)) {
-        safe.shadowQuality = adaptiveOverrides.shadowQuality;
-      }
+      if (targetIdx >= 0 && targetIdx < SHADOW_ORDER.indexOf(safe.shadowQuality)) safe.shadowQuality = adaptiveOverrides.shadowQuality;
     }
     if (adaptiveOverrides.renderScale != null && adaptiveOverrides.renderScale < safe.renderScale) {
       safe.renderScale = adaptiveOverrides.renderScale as GraphicsConfig['renderScale'];
     }
-    if (adaptiveOverrides.disableAo) {
-      safe.aoMode = 'off';
-    } else if (adaptiveOverrides.aoMode != null) {
+    if (adaptiveOverrides.disableAo) safe.aoMode = 'off';
+    else if (adaptiveOverrides.aoMode != null) {
       const targetIdx = AO_ORDER.indexOf(adaptiveOverrides.aoMode);
-      if (targetIdx >= 0 && targetIdx < AO_ORDER.indexOf(safe.aoMode)) {
-        safe.aoMode = adaptiveOverrides.aoMode;
-      }
+      if (targetIdx >= 0 && targetIdx < AO_ORDER.indexOf(safe.aoMode)) safe.aoMode = adaptiveOverrides.aoMode;
     }
     if (adaptiveOverrides.msaaSamples != null && adaptiveOverrides.msaaSamples < safe.msaaSamples) {
-      safe.msaaSamples = resolveSupportedMsaaForFormat(
-        adaptiveOverrides.msaaSamples,
-        safe.colorBufferPrecision,
-        capabilities
-      );
+      safe.msaaSamples = resolveSupportedMsaaForFormat(adaptiveOverrides.msaaSamples, safe.colorBufferPrecision, capabilities);
     }
     if (safe.msaaSamples === 0 && adaptiveOverrides.fxaaEnabled === true) safe.fxaaEnabled = true;
     if (adaptiveOverrides.dynamicPointLights != null) {
       const targetIdx = LIGHT_ORDER.indexOf(adaptiveOverrides.dynamicPointLights);
-      if (targetIdx >= 0 && targetIdx < LIGHT_ORDER.indexOf(safe.dynamicPointLights)) {
-        safe.dynamicPointLights = adaptiveOverrides.dynamicPointLights;
-      }
-    } else if (adaptiveOverrides.disableExtraLights && safe.dynamicPointLights === 'full') {
-      safe.dynamicPointLights = 'standard';
-    }
-    if (
-      typeof adaptiveOverrides.particleDensityCap === 'number' &&
-      safe.particleDensity > adaptiveOverrides.particleDensityCap
-    ) {
+      if (targetIdx >= 0 && targetIdx < LIGHT_ORDER.indexOf(safe.dynamicPointLights)) safe.dynamicPointLights = adaptiveOverrides.dynamicPointLights;
+    } else if (adaptiveOverrides.disableExtraLights && safe.dynamicPointLights === 'full') safe.dynamicPointLights = 'standard';
+    if (typeof adaptiveOverrides.particleDensityCap === 'number' && safe.particleDensity > adaptiveOverrides.particleDensityCap) {
       safe.particleDensity = adaptiveOverrides.particleDensityCap;
     }
     return safe;
@@ -251,14 +216,12 @@ export function createGraphicsQualityManager(params: {
     if (disposed) return;
     effectiveConfig = computeEffectiveConfig();
     studioEnv.applyQuality(effectiveConfig.pmremQuality);
-
     const targetTier = textureRegistry.mapRequestedResolutionToTier(effectiveConfig.textureResolution);
     const aniso = Math.min(effectiveConfig.anisotropy, capabilities.maxAnisotropy);
     textureRegistry.requestTier(targetTier, aniso, effectiveConfig.trilinearFiltering, (bundle) => {
       if (!disposed) materials.applyPbrBundle(bundle);
     });
     textureRegistry.updateFiltering(aniso, effectiveConfig.trilinearFiltering);
-
     materials.applyGraphicsConfig(effectiveConfig, capabilities);
     lighting.applyGraphicsConfig(effectiveConfig, renderer, capabilities);
     postfx.applyGraphicsConfig(effectiveConfig, capabilities);
@@ -275,8 +238,7 @@ export function createGraphicsQualityManager(params: {
     highFpsStreak = 0;
     activeReason = null;
     adaptiveOverrides = {};
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    warmupUntilMs = now + 1500;
+    warmupUntilMs = getNowMs() + 1500;
     cooldownUntilMs = 0;
   };
 
@@ -296,6 +258,42 @@ export function createGraphicsQualityManager(params: {
     applyAllSubsystems();
   };
 
+  const setTransientDiagnosticConfig = (config: GraphicsConfig | null) => {
+    transientDiagnosticConfig = config ? cloneGraphicsConfig(config) : null;
+    applyAllSubsystems();
+  };
+
+  const getQualityManagerSnapshot = (): QualityManagerStateSnapshot => {
+    const now = getNowMs();
+    return {
+      baseConfig: cloneGraphicsConfig(baseConfig),
+      showcaseOverrideActive,
+      transientDiagnosticConfig: transientDiagnosticConfig ? cloneGraphicsConfig(transientDiagnosticConfig) : null,
+      currentStep,
+      adaptiveOverrides: { ...adaptiveOverrides },
+      lowFpsStreak,
+      highFpsStreak,
+      activeReason,
+      remainingWarmupMs: Math.max(0, warmupUntilMs - now),
+      remainingCooldownMs: Math.max(0, cooldownUntilMs - now),
+    };
+  };
+
+  const restoreQualityManagerSnapshot = (snapshot: QualityManagerStateSnapshot) => {
+    const now = getNowMs();
+    baseConfig = cloneGraphicsConfig(snapshot.baseConfig);
+    showcaseOverrideActive = Boolean(snapshot.showcaseOverrideActive);
+    transientDiagnosticConfig = snapshot.transientDiagnosticConfig ? cloneGraphicsConfig(snapshot.transientDiagnosticConfig) : null;
+    currentStep = snapshot.currentStep;
+    adaptiveOverrides = { ...snapshot.adaptiveOverrides };
+    lowFpsStreak = snapshot.lowFpsStreak;
+    highFpsStreak = snapshot.highFpsStreak;
+    activeReason = snapshot.activeReason;
+    warmupUntilMs = snapshot.remainingWarmupMs > 0 ? now + snapshot.remainingWarmupMs : 0;
+    cooldownUntilMs = snapshot.remainingCooldownMs > 0 ? now + snapshot.remainingCooldownMs : 0;
+    applyAllSubsystems();
+  };
+
   const setAdaptiveOverrides = (overrides: AdaptiveRuntimeOverrides) => {
     adaptiveOverrides = { ...overrides };
     applyAllSubsystems();
@@ -304,6 +302,7 @@ export function createGraphicsQualityManager(params: {
   const evaluateAdaptiveFrameSample = (
     sample: AdaptiveFrameSampleInput
   ): { changed: boolean; step: number; activeReason: string | null } => {
+    if (transientDiagnosticConfig !== null) return { changed: false, step: currentStep, activeReason };
     if (!sample.autoAdjustGraphics) {
       lowFpsStreak = 0;
       highFpsStreak = 0;
@@ -316,20 +315,17 @@ export function createGraphicsQualityManager(params: {
       }
       return { changed: false, step: currentStep, activeReason };
     }
-
     const isPaused =
       sample.isDiagnosticActive ||
       sample.isHighComputeLoad ||
       sample.isEcoIdleThrottled ||
       sample.expectedTargetFps < 58 ||
       sample.intentionalThrottleReason !== 'none';
-
     if (isPaused) {
       lowFpsStreak = 0;
       highFpsStreak = 0;
       return { changed: false, step: currentStep, activeReason };
     }
-
     if (sample.nowMs < warmupUntilMs || sample.nowMs < cooldownUntilMs) {
       return { changed: false, step: currentStep, activeReason };
     }
@@ -361,7 +357,6 @@ export function createGraphicsQualityManager(params: {
       applyAllSubsystems();
       return { changed: true, step: currentStep, activeReason };
     }
-
     if (highFpsStreak >= 24 && currentStep > 0) {
       currentStep -= 1;
       lowFpsStreak = 0;
@@ -372,14 +367,7 @@ export function createGraphicsQualityManager(params: {
       applyAllSubsystems();
       return { changed: true, step: currentStep, activeReason };
     }
-
     return { changed: false, step: currentStep, activeReason };
-  };
-
-  const dispose = () => {
-    if (disposed) return;
-    disposed = true;
-    studioEnv.dispose();
   };
 
   return {
@@ -387,12 +375,20 @@ export function createGraphicsQualityManager(params: {
     textureRegistry,
     applyBaseConfig,
     setShowcaseOverride,
+    setTransientDiagnosticConfig,
+    getTransientDiagnosticConfig: () => (transientDiagnosticConfig ? cloneGraphicsConfig(transientDiagnosticConfig) : null),
+    getQualityManagerSnapshot,
+    restoreQualityManagerSnapshot,
     setAdaptiveOverrides,
     getAdaptiveOverrides: () => ({ ...adaptiveOverrides }),
     getEffectiveConfig: () => cloneGraphicsConfig(effectiveConfig),
     getEffectiveRenderScale: () => effectiveConfig.renderScale,
     getDegradationStep: () => currentStep,
     evaluateAdaptiveFrameSample,
-    dispose,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      studioEnv.dispose();
+    },
   };
 }
