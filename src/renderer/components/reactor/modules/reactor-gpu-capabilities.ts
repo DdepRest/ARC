@@ -31,10 +31,9 @@ const SOFTWARE_GL_PATTERN = /swiftshader|llvmpipe|softpipe|software|basic render
 
 function querySingleInternalFormatSamples(
   gl: WebGL2RenderingContext | null,
-  internalFormat: number,
-  rawMaxSamples: number
+  internalFormat: number
 ): SupportedMsaaTier[] {
-  if (!gl || typeof gl.getInternalformatParameter !== 'function' || rawMaxSamples < 2) {
+  if (!gl || typeof gl.getInternalformatParameter !== 'function') {
     return [];
   }
   try {
@@ -42,9 +41,7 @@ function querySingleInternalFormatSamples(
     if (!rawList || typeof rawList.length !== 'number' || rawList.length === 0) {
       return [];
     }
-    return ALLOWED_MSAA_TIERS.filter(
-      (tier) => tier <= rawMaxSamples && Array.prototype.includes.call(rawList, tier)
-    );
+    return ALLOWED_MSAA_TIERS.filter((tier) => Array.prototype.includes.call(rawList, tier));
   } catch {
     return [];
   }
@@ -53,18 +50,19 @@ function querySingleInternalFormatSamples(
 /**
  * Queries the intersection of WebGL2 multisampled renderbuffer sample counts supported by BOTH
  * the color internal format (RGBA16F or RGBA8) and the depth internal format (DEPTH_COMPONENT24).
+ * Uses gl.getInternalformatParameter() as the sole authority without gating or clamping on global maxSamples.
  */
 export function queryFormatSupportedMsaaTiers(
   gl: WebGL2RenderingContext | null,
   colorInternalFormat: number,
   depthInternalFormat: number,
-  rawMaxSamples: number,
-  isSoftwareGl: boolean
+  _rawMaxSamples = 0,
+  isSoftwareGl = false
 ): SupportedMsaaTier[] {
-  if (isSoftwareGl || rawMaxSamples < 2) return [];
-  const colorTiers = querySingleInternalFormatSamples(gl, colorInternalFormat, rawMaxSamples);
+  if (isSoftwareGl) return [];
+  const colorTiers = querySingleInternalFormatSamples(gl, colorInternalFormat);
   if (colorTiers.length === 0) return [];
-  const depthTiers = querySingleInternalFormatSamples(gl, depthInternalFormat, rawMaxSamples);
+  const depthTiers = querySingleInternalFormatSamples(gl, depthInternalFormat);
   if (depthTiers.length === 0) return [];
   return colorTiers.filter((tier) => depthTiers.includes(tier));
 }
@@ -143,7 +141,6 @@ export function detectGpuCapabilities(renderer: THREE.WebGLRenderer): GpuCapabil
 
   const maxTextureSize = Math.max(512, renderer.capabilities?.maxTextureSize || 2048);
   const maxAnisotropy = Math.max(1, Math.min(16, renderer.capabilities?.getMaxAnisotropy?.() || 1));
-  const rawMaxSamples = isWebGL2 ? Math.max(0, Number(renderer.capabilities?.maxSamples || 0)) : 0;
 
   let supportsHalfFloatColorBuffer = false;
   let supportsDisjointTimerQuery = false;
@@ -168,11 +165,11 @@ export function detectGpuCapabilities(renderer: THREE.WebGLRenderer): GpuCapabil
   const depth24Format = gl2?.DEPTH_COMPONENT24 ?? 0x81a6;
 
   const supportedMsaaTiersUnsignedByte = isWebGL2
-    ? queryFormatSupportedMsaaTiers(gl2, rgba8Format, depth24Format, rawMaxSamples, isSoftwareGl)
+    ? queryFormatSupportedMsaaTiers(gl2, rgba8Format, depth24Format, 0, isSoftwareGl)
     : [];
   const supportedMsaaTiersHalfFloat =
     isWebGL2 && supportsHalfFloatColorBuffer
-      ? queryFormatSupportedMsaaTiers(gl2, rgba16fFormat, depth24Format, rawMaxSamples, isSoftwareGl)
+      ? queryFormatSupportedMsaaTiers(gl2, rgba16fFormat, depth24Format, 0, isSoftwareGl)
       : [];
 
   const defaultTiers = supportsHalfFloatColorBuffer

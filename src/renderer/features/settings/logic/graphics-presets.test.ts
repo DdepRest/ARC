@@ -16,6 +16,7 @@ import {
 } from './graphics-presets';
 import {
   sanitizeConfigForCapabilities,
+  queryFormatSupportedMsaaTiers,
   resolveSupportedMsaaForFormat,
   type GpuCapabilities,
 } from '../../../components/reactor/modules/reactor-gpu-capabilities';
@@ -206,7 +207,54 @@ describe('A.R.C. 5-Preset Graphics System & ARC-067 Integrity', () => {
     expect(legacyQualityToPreset('High')).toBe('HighFidelity');
   });
 
-  it('6. resolves format-dependent MSAA without rejecting on maxSamples === 0 and honors manual FXAA at all MSAA levels', () => {
+  it('6. queries format-specific MSAA strictly from getInternalformatParameter intersection without global maxSamples gating and honors manual FXAA', () => {
+    const COLOR_FMT = 0x881a; // gl.RGBA16F
+    const DEPTH_FMT = 0x81a6; // gl.DEPTH_COMPONENT24
+
+    // 6a. Direct queryFormatSupportedMsaaTiers() test where global max-samples is 0 but format queries return [2, 4]
+    const mockGlMaxZero = {
+      RENDERBUFFER: 0x8d41,
+      SAMPLES: 0x80a9,
+      getInternalformatParameter: vi.fn((_target: number, internalFormat: number) => {
+        if (internalFormat === COLOR_FMT || internalFormat === DEPTH_FMT) {
+          return new Int32Array([4, 2]);
+        }
+        return new Int32Array(0);
+      }),
+    } as unknown as WebGL2RenderingContext;
+    expect(queryFormatSupportedMsaaTiers(mockGlMaxZero, COLOR_FMT, DEPTH_FMT, 0, false)).toEqual([2, 4]);
+
+    // 6b. Color/depth intersection test: color supports [2, 4, 8], depth supports [2, 4] -> [2, 4]
+    const mockGlIntersection = {
+      RENDERBUFFER: 0x8d41,
+      SAMPLES: 0x80a9,
+      getInternalformatParameter: vi.fn((_target: number, internalFormat: number) => {
+        if (internalFormat === COLOR_FMT) return new Int32Array([8, 4, 2]);
+        if (internalFormat === DEPTH_FMT) return new Int32Array([4, 2]);
+        return new Int32Array(0);
+      }),
+    } as unknown as WebGL2RenderingContext;
+    expect(queryFormatSupportedMsaaTiers(mockGlIntersection, COLOR_FMT, DEPTH_FMT, 0, false)).toEqual([2, 4]);
+
+    // 6c. Empty results, missing API, and thrown getInternalformatParameter() calls return []
+    const mockGlEmpty = {
+      RENDERBUFFER: 0x8d41,
+      SAMPLES: 0x80a9,
+      getInternalformatParameter: vi.fn(() => new Int32Array(0)),
+    } as unknown as WebGL2RenderingContext;
+    expect(queryFormatSupportedMsaaTiers(mockGlEmpty, COLOR_FMT, DEPTH_FMT, 16, false)).toEqual([]);
+
+    const mockGlThrows = {
+      RENDERBUFFER: 0x8d41,
+      SAMPLES: 0x80a9,
+      getInternalformatParameter: vi.fn(() => {
+        throw new Error('GL_INVALID_ENUM');
+      }),
+    } as unknown as WebGL2RenderingContext;
+    expect(queryFormatSupportedMsaaTiers(mockGlThrows, COLOR_FMT, DEPTH_FMT, 16, false)).toEqual([]);
+    expect(queryFormatSupportedMsaaTiers(null, COLOR_FMT, DEPTH_FMT, 16, false)).toEqual([]);
+
+    // 6d. Resolver uses explicit format lists even when caps.maxSamples === 0
     const capsHalfFloat8xEvenIfMaxSamplesZero: GpuCapabilities = {
       isWebGL2: true,
       maxTextureSize: 8192,
