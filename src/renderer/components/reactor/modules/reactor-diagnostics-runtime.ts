@@ -14,7 +14,7 @@ import type {
   ReactorRuntimeDimensions,
 } from './reactor-diagnostics-types';
 
-const VALID_MSAA = new Set<number>([0, 2, 4]);
+const VALID_MSAA = new Set<number>([0, 2, 4, 8, 16]);
 const VALID_TARGET_DPR = new Set<number | 'auto'>([1.0, 1.15, 1.25, 'auto']);
 const VALID_RENDER_SCALE = new Set<number>([0.75, 0.85, 0.95, 1.0, 1.15, 1.25]);
 const VALID_TEX_RES = new Set<GraphicsTextureResolution>([256, 512, 1024, 2048]);

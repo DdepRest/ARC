@@ -309,12 +309,16 @@ export function registerVoiceIpc() {
       const stats = cacheService.getStats();
       try {
         const axios = require('axios');
-        const res = await axios.get('http://127.0.0.1:8002/cache-stats', { timeout: 500 });
+        const res = await axios.get('http://127.0.0.1:8002/cache-stats', { timeout: 2500 });
         if (res.data && res.data.entries > 0) {
           stats.entries += res.data.entries;
           stats.sizeBytes += res.data.sizeBytes || 0;
         }
-      } catch (e: any) { console.warn(`[Voice IPC] cache-stats failed: ${e.code || 'ERR'} ${e.message || 'Unknown'}`); }
+      } catch (e: any) {
+        if (!ttsService.isBusy() && e?.code !== 'ECONNABORTED') {
+          console.warn(`[Voice IPC] cache-stats failed: ${e.code || 'ERR'} ${e.message || 'Unknown'}`);
+        }
+      }
       return stats;
     } catch {
       return { entries: 0, sizeBytes: 0, hits: 0, misses: 0, evictions: 0 };

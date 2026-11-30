@@ -176,8 +176,8 @@ export const MODEL_SUPPLY_CHAIN_MANIFESTS: Record<string, ModelArtifactManifest>
 export const PYTHON_TTS_BUNDLE_MANIFEST: ReadonlyArray<PythonBundleFileSpec> = [
   {
     name: 'silero_server.py',
-    size: 31593,
-    sha256: '60e4635cb82036278f079551edf254ede8760db4550cd856b385e434f4dcf300',
+    size: 39946,
+    sha256: 'a460a6fedf311d0a730ce463eac04e6e93d295bf0a24d9af2563f81c653ae34f',
     critical: true
   },
   {

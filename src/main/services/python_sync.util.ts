@@ -356,10 +356,33 @@ export function prepareTtsDictsSpawnEnv(
   ensureTtsDictsWritableDirs(dictsPaths);
   const spawnEnv: NodeJS.ProcessEnv = {
     ...baseEnv,
+    PYTHONIOENCODING: 'utf-8',
+    PYTHONUTF8: '1',
     ARC_TTS_DICTS_DIR: dictsPaths.bundledDictsDir,
     ARC_TTS_USER_DICTS_DIR: dictsPaths.userDictsDir,
     ARC_TTS_LOGS_DIR: dictsPaths.logsDir
   };
+  if (!spawnEnv.ARC_FFMPEG_PATH && process.platform === 'win32') {
+    const localAppData = baseEnv.LOCALAPPDATA || '';
+    const userProfile = baseEnv.USERPROFILE || os.homedir();
+    const candidates = [
+      getPath(path.join('resources', 'ffmpeg', 'ffmpeg.exe')),
+      getPath(path.join('tools', 'ffmpeg', 'ffmpeg.exe')),
+      getPath('ffmpeg.exe'),
+      localAppData ? path.join(localAppData, 'Microsoft', 'WinGet', 'Links', 'ffmpeg.exe') : '',
+      userProfile ? path.join(userProfile, 'scoop', 'shims', 'ffmpeg.exe') : '',
+      'C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe',
+      'C:\\ffmpeg\\bin\\ffmpeg.exe'
+    ];
+    for (const c of candidates) {
+      try {
+        if (c && fs.existsSync(c) && fs.statSync(c).isFile()) {
+          spawnEnv.ARC_FFMPEG_PATH = c;
+          break;
+        }
+      } catch {}
+    }
+  }
   if (app?.isPackaged && app?.getPath) {
     spawnEnv.ARC_TTS_CACHE_DIR = path.join(app.getPath('userData'), 'tts_cache');
   }

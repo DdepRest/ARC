@@ -2,7 +2,7 @@ import { ref, computed } from 'vue';
 import { useUIStore } from '../../../stores/ui.store';
 import { useSystemStore } from '../../../stores/system.store';
 import { useSettingsStore } from '../stores/settings.store';
-import type { GraphicsPreset } from '../logic/graphics-presets';
+import { GRAPHICS_PRESET_ORDER, type GraphicsPreset } from '../logic/graphics-presets';
 import {
   getDiagnosticLockOwner,
   releaseDiagnosticExecutionLock,
@@ -11,7 +11,7 @@ import {
 
 export type DiagnosticStageMode = 'auto' | 1 | 2 | 3 | 4;
 export type BenchmarkTabMode = 'presets' | 'subsystems';
-export type BenchmarkedPresetId = 'Eco' | 'Balanced' | 'Cinematic';
+export type BenchmarkedPresetId = GraphicsPreset;
 
 export interface StageMeasurement {
   stage: 1 | 2 | 3 | 4;
@@ -85,7 +85,7 @@ interface RawSample {
 }
 
 const stageSampleBuffers: Record<1 | 2 | 3 | 4, RawSample[]> = { 1: [], 2: [], 3: [], 4: [] };
-const presetSampleBuffers: Record<BenchmarkedPresetId, RawSample[]> = { Eco: [], Balanced: [], Cinematic: [] };
+const presetSampleBuffers: Record<BenchmarkedPresetId, RawSample[]> = { Eco: [], Balanced: [], HighFidelity: [], Cinematic: [], Ultra: [] };
 let stageEnteredAt = 0;
 let presetEnteredAt = 0;
 
@@ -99,7 +99,9 @@ const defaultStages: Record<1 | 2 | 3 | 4, StageMeasurement> = {
 const defaultPresets: Record<BenchmarkedPresetId, PresetMeasurement> = {
   Eco: { preset: 'Eco', labelRu: 'Экономичный (Eco)', configSummary: 'FXAA · Scale 85% · Tex 512 · AO Выкл · Частицы 25%', avgFps: 60, minFps: 56, frameTimeMs: 16.7, p95FrameTimeMs: 18.2, threeUpdateTimeMs: 2.1, drawCalls: 14, particleCount: 51, cpuPercent: 10, gpuPercent: 18, samplesCount: 0 },
   Balanced: { preset: 'Balanced', labelRu: 'Сбалансированный (Balanced)', configSummary: 'MSAA 2x · Scale 100% · Tex 1024 · Light AO · HDR', avgFps: 60, minFps: 54, frameTimeMs: 16.7, p95FrameTimeMs: 19.0, threeUpdateTimeMs: 2.8, drawCalls: 16, particleCount: 122, cpuPercent: 12, gpuPercent: 28, samplesCount: 0 },
-  Cinematic: { preset: 'Cinematic', labelRu: 'Кинематографичный (Cinematic)', configSummary: 'MSAA 4x + FXAA · DPR 1.25x · GTAO · Тени 1024 · Лучи', avgFps: 58, minFps: 50, frameTimeMs: 17.2, p95FrameTimeMs: 20.4, threeUpdateTimeMs: 3.4, drawCalls: 18, particleCount: 204, cpuPercent: 14, gpuPercent: 42, samplesCount: 0 },
+  HighFidelity: { preset: 'HighFidelity', labelRu: 'Высокая чёткость (High Fidelity)', configSummary: 'MSAA 4x · DPR 1.15x · Tex 1024 · GTAO · Тени 1024', avgFps: 59, minFps: 52, frameTimeMs: 16.9, p95FrameTimeMs: 19.6, threeUpdateTimeMs: 3.1, drawCalls: 17, particleCount: 204, cpuPercent: 13, gpuPercent: 35, samplesCount: 0 },
+  Cinematic: { preset: 'Cinematic', labelRu: 'Кинематографичный (Cinematic)', configSummary: 'MSAA 8x · DPR 1.25x · Tex 2048 · GTAO · Полный свет', avgFps: 58, minFps: 50, frameTimeMs: 17.2, p95FrameTimeMs: 20.4, threeUpdateTimeMs: 3.4, drawCalls: 18, particleCount: 204, cpuPercent: 14, gpuPercent: 42, samplesCount: 0 },
+  Ultra: { preset: 'Ultra', labelRu: 'Ультра-эталон (Ultra)', configSummary: 'MSAA 16x · Scale 115% · Tex 2048 · Тени 2048 · Bloom 1.0x', avgFps: 57, minFps: 48, frameTimeMs: 17.5, p95FrameTimeMs: 21.2, threeUpdateTimeMs: 3.7, drawCalls: 18, particleCount: 204, cpuPercent: 15, gpuPercent: 52, samplesCount: 0 },
 };
 
 function loadInitialData() {
@@ -132,22 +134,19 @@ function computeDeltas(s: Record<1 | 2 | 3 | 4, StageMeasurement>) {
 }
 
 function chooseRecommendedPreset(p: Record<BenchmarkedPresetId, PresetMeasurement>) {
+  if (p.Ultra && p.Ultra.avgFps >= 57 && p.Ultra.minFps >= 48) {
+    return { recommendedPreset: 'Ultra' as BenchmarkedPresetId, presetVerdict: `Рекомендуемый профиль: «${p.Ultra.labelRu}» — ${p.Ultra.avgFps} FPS (${p.Ultra.frameTimeMs} ms) с максимальным качеством.` };
+  }
   if (p.Cinematic.avgFps >= 55 && p.Cinematic.minFps >= 45) {
-    return {
-      recommendedPreset: 'Cinematic' as BenchmarkedPresetId,
-      presetVerdict: `Рекомендуемый профиль: «${p.Cinematic.labelRu}» — ${p.Cinematic.avgFps} FPS (${p.Cinematic.frameTimeMs} ms) с полным кинематографичным конвейером.`,
-    };
+    return { recommendedPreset: 'Cinematic' as BenchmarkedPresetId, presetVerdict: `Рекомендуемый профиль: «${p.Cinematic.labelRu}» — ${p.Cinematic.avgFps} FPS (${p.Cinematic.frameTimeMs} ms) с полным кинематографичным конвейером.` };
+  }
+  if (p.HighFidelity && p.HighFidelity.avgFps >= 52 && p.HighFidelity.minFps >= 42) {
+    return { recommendedPreset: 'HighFidelity' as BenchmarkedPresetId, presetVerdict: `Рекомендуемый профиль: «${p.HighFidelity.labelRu}» — ${p.HighFidelity.avgFps} FPS (${p.HighFidelity.frameTimeMs} ms).` };
   }
   if (p.Balanced.avgFps >= 45 && p.Balanced.minFps >= 36) {
-    return {
-      recommendedPreset: 'Balanced' as BenchmarkedPresetId,
-      presetVerdict: `Оптимальный повседневный профиль: «${p.Balanced.labelRu}» (${p.Balanced.avgFps} FPS / ${p.Balanced.frameTimeMs} ms).`,
-    };
+    return { recommendedPreset: 'Balanced' as BenchmarkedPresetId, presetVerdict: `Оптимальный повседневный профиль: «${p.Balanced.labelRu}» (${p.Balanced.avgFps} FPS / ${p.Balanced.frameTimeMs} ms).` };
   }
-  return {
-    recommendedPreset: 'Eco' as BenchmarkedPresetId,
-    presetVerdict: `Приоритет плавности для текущей GPU: выбран профиль «${p.Eco.labelRu}» (${p.Eco.avgFps} FPS / ${p.Eco.frameTimeMs} ms).`,
-  };
+  return { recommendedPreset: 'Eco' as BenchmarkedPresetId, presetVerdict: `Приоритет плавности для текущей GPU: выбран профиль «${p.Eco.labelRu}» (${p.Eco.avgFps} FPS / ${p.Eco.frameTimeMs} ms).` };
 }
 
 function resolveVerdictAndOptimalProfile(s: Record<1 | 2 | 3 | 4, StageMeasurement>) {
@@ -274,13 +273,13 @@ export async function runPresetBenchmark(): Promise<DiagnosticSweepReport> {
   setDiagnosticStage('auto');
   isSweepRunning.value = true;
   sweepProgressPercent.value = 0;
-  sweepRemainingSec.value = 12;
+  sweepRemainingSec.value = 16;
 
   if (uiStore.activeTab !== 'core') uiStore.activeTab = 'core';
-  uiStore.showToast('Тест 3 профилей графики: Eco → Balanced → Cinematic (12 с)...', 'info', 4200);
+  uiStore.showToast('Тест 5 профилей графики: Eco → Balanced → High Fidelity → Cinematic → Ultra (16 с)...', 'info', 4200);
 
-  const presetOrder: BenchmarkedPresetId[] = ['Eco', 'Balanced', 'Cinematic'];
-  const stepMs = 4000;
+  const presetOrder: BenchmarkedPresetId[] = [...GRAPHICS_PRESET_ORDER];
+  const stepMs = 3200;
   const totalMs = presetOrder.length * stepMs;
   const startWall = performance.now();
   const timerId = window.setInterval(() => {

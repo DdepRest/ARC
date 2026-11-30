@@ -17,7 +17,7 @@ export function buildStudioSoftboxScene(quality: GraphicsPmremQuality): THREE.Sc
 
   const isHigh = quality === 'high';
   const isEco = quality === 'eco';
-  const masterGain = isHigh ? 0.84 : isEco ? 0.58 : 0.72;
+  const masterGain = isHigh ? 0.90 : isEco ? 0.64 : 0.78;
 
   const addPanel = (
     w: number,

@@ -54,6 +54,7 @@ export interface ReactorStateDriverParams {
   postfx: ReactorPostFX;
   geometry: ReactorGeometryResult;
   getEffectiveConfig?: () => GraphicsConfig;
+  onFpsSample?: (sample: { fps: number; threeUpdateTimeMs: number; nowMs: number }) => void;
   getReactorState: () => string;
   getVoiceState?: () => string;
   getIntensity: () => number | undefined;
@@ -521,6 +522,12 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
         cpuLoad: systemStore?.metrics?.cpuLoad ?? systemStore?.cpuUsage ?? uiStore.profilerStats.cpuLoad,
         gpuLoad: systemStore?.metrics?.gpuLoad ?? uiStore.profilerStats.gpuLoad,
       });
+
+      params.onFpsSample?.({
+        fps: currentFps,
+        threeUpdateTimeMs: measuredThreeTime,
+        nowMs: perfNow,
+      });
     }
 
     // 2. Compute Audio Bands & Visual Targets
@@ -705,13 +712,6 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       : settingsStore.graphicsConfig;
     const isBloomDisabled = gfx ? !gfx.bloomEnabled : settingsStore.graphicsQuality === "Low";
     postfx.bloomPass.enabled = !isBloomDisabled;
-    if (gfx && typeof gfx.bloomRadius === "number") {
-      const clampedR = Math.max(0.2, Math.min(0.8, gfx.bloomRadius));
-      postfx.bloomPass.radius = 0.18 + ((clampedR - 0.2) / 0.6) * 0.14;
-    }
-    if (gfx && typeof gfx.bloomThreshold === "number") {
-      postfx.bloomPass.threshold = Math.max(0.52, Math.min(0.85, gfx.bloomThreshold));
-    }
     const bloomOffEmissiveBoost = isBloomDisabled ? 1.25 : 1.0;
 
     // Ensure all 3 inner edge tubes are cached (fallback lookup via scene.getObjectByName)
@@ -829,7 +829,7 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
       const perimeterLightComp = isFullPerimeterLights ? 0.0 : 0.04;
       materials.neonTubeMat.color.copy(tempTrenchColor);
       materials.neonTubeMat.emissive.copy(activeColor);
-      const baseTubeIntensity = (0.48 + perimeterLightComp + smoothTotal * 0.28 + smoothBass * 0.22 + manualPulseValue * 0.20) * stageTrench * bloomOffEmissiveBoost;
+      const baseTubeIntensity = (2.15 + perimeterLightComp + smoothTotal * 0.34 + smoothBass * 0.26 + manualPulseValue * 0.22) * stageTrench * bloomOffEmissiveBoost;
       materials.neonTubeMat.emissiveIntensity = baseTubeIntensity;
 
       // Secondary segmented conduit indicator channel: noticeably less luminous (~42% of primary conductor)
@@ -845,8 +845,8 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
         const bass = smoothBass || 0;
         const mid = smoothMid || 0;
         const treble = smoothTreble || 0;
-        const innerBaseIntensity = (0.54 + perimeterLightComp + smoothTotal * 0.30 + manualPulseValue * 0.22) * stageTrench * bloomOffEmissiveBoost;
-        const freqMultiplier = 0.32 * stageTrench * bloomOffEmissiveBoost;
+        const innerBaseIntensity = (2.65 + perimeterLightComp + smoothTotal * 0.36 + manualPulseValue * 0.24) * stageTrench * bloomOffEmissiveBoost;
+        const freqMultiplier = 0.36 * stageTrench * bloomOffEmissiveBoost;
         for (let idx = 0; idx < 3; idx++) {
           const tube = innerEdgeTubes[idx];
           if (tube?.material instanceof THREE.MeshStandardMaterial) {
@@ -862,7 +862,7 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
 
       materials.coreDiodeMat.color.copy(tempTrenchColor);
       materials.coreDiodeMat.emissive.copy(activeColor);
-      materials.coreDiodeMat.emissiveIntensity = (0.46 + perimeterLightComp + smoothBass * 0.28 + manualPulseValue * 0.18) * stageTrench * bloomOffEmissiveBoost;
+      materials.coreDiodeMat.emissiveIntensity = (2.85 + perimeterLightComp + smoothBass * 0.34 + manualPulseValue * 0.22) * stageTrench * bloomOffEmissiveBoost;
 
       // Synchronized Bearing Status Indicators (tertiary emissive level phased with rotor azimuth & plasma activity)
       const rotorAzimuth = geometry.internalTurbine.rotation.z;
@@ -920,9 +920,9 @@ export function createReactorStateDriver(params: ReactorStateDriverParams) {
 
     // Synchronize central triangular A.R.C. emblem (crisp satin titanium-silver contrast without glowing glare)
     if (materials.arcCenterLogoMat) {
-      materials.arcCenterLogoMat.color.setHex(0xe2e7f0);
+      materials.arcCenterLogoMat.color.setHex(0xb8c0cc);
       materials.arcCenterLogoMat.opacity = isGlowActive
-        ? Math.min(0.96, (0.82 + stageCenter * 0.13 + smoothBass * 0.01) * stageCenter)
+        ? Math.min(0.86, (0.76 + stageCenter * 0.09 + smoothBass * 0.01) * stageCenter)
         : 0.0;
     }
 

@@ -24,7 +24,11 @@ import { ReactorTextureRegistry } from "./modules/reactor-texture-registry";
 import {
   createGraphicsQualityManager,
   type GraphicsQualityManager,
+  type IntentionalThrottleReason,
 } from "./modules/reactor-quality-manager";
+import { resolveEffectiveFxaa } from "./modules/reactor-postfx-shaders";
+import { getDiagnosticLockOwner } from "../../features/settings/logic/diagnostic-execution-lock";
+import { getActiveDiagnosticFlags } from "../../features/settings/composables/useRenderBottleneckDiag";
 import {
   attachStage1Diagnostics,
   DEFAULT_REACTOR_CAMERA,
@@ -163,15 +167,43 @@ export function useReactor3D(
     if (materials) applyThemeToMaterials(theme, materials);
   }, { immediate: true });
 
+  const syncAdaptiveTelemetry = (activeReason?: string | null) => {
+    if (!qualityManager) return;
+    const caps = qualityManager.capabilities;
+    const effCfg = qualityManager.getEffectiveConfig();
+    const useHalfFloatList =
+      effCfg.colorBufferPrecision === 'halfFloat' && caps.supportsHalfFloatColorBuffer;
+    const supportedTiers = useHalfFloatList
+      ? (caps.supportedMsaaTiersHalfFloat ?? [])
+      : (caps.supportedMsaaTiersUnsignedByte ?? []);
+    const formatMaxMsaa =
+      supportedTiers.length > 0 ? supportedTiers[supportedTiers.length - 1] : 0;
+
+    settingsStore.updateAdaptiveRuntimeState({
+      capabilitiesReady: true,
+      gpuName: caps.rendererName,
+      isSoftwareGl: caps.isSoftwareGl,
+      gpuTimerSupported: caps.supportsDisjointTimerQuery,
+      maxMsaaSamples: formatMaxMsaa,
+      supportedMsaaTiers: [...supportedTiers],
+      maxAnisotropy: caps.maxAnisotropy,
+      maxTextureSize: caps.maxTextureSize,
+      supportsHalfFloatColorBuffer: caps.supportsHalfFloatColorBuffer,
+      degradationStep: qualityManager.getDegradationStep(),
+      effectiveRenderScale: effCfg.renderScale,
+      effectiveMsaaSamples: effCfg.msaaSamples,
+      effectiveFxaaEnabled: resolveEffectiveFxaa(effCfg.fxaaEnabled, effCfg.msaaSamples),
+      ...(activeReason !== undefined ? { activeReason } : {}),
+    });
+  };
+
   // Granular Graphics Config & Showcase Override via centralized GraphicsQualityManager
   watch(
     () => settingsStore.graphicsConfig,
     (cfg) => {
       if (!cfg || !qualityManager) return;
       qualityManager.applyBaseConfig(cfg);
-      settingsStore.updateAdaptiveRuntimeState({
-        effectiveRenderScale: qualityManager.getEffectiveRenderScale(),
-      });
+      syncAdaptiveTelemetry(null);
     },
     { deep: true }
   );
@@ -181,9 +213,7 @@ export function useReactor3D(
     (active) => {
       if (!qualityManager) return;
       qualityManager.setShowcaseOverride(active);
-      settingsStore.updateAdaptiveRuntimeState({
-        effectiveRenderScale: qualityManager.getEffectiveRenderScale(),
-      });
+      syncAdaptiveTelemetry(null);
     }
   );
 
@@ -605,9 +635,7 @@ export function useReactor3D(
       qualityManager.setShowcaseOverride(true);
     }
 
-    settingsStore.updateAdaptiveRuntimeState({
-      effectiveRenderScale: qualityManager.getEffectiveRenderScale(),
-    });
+    syncAdaptiveTelemetry(null);
 
     stateDriver = createReactorStateDriver({
       scene,
@@ -619,6 +647,58 @@ export function useReactor3D(
       postfx,
       geometry,
       getEffectiveConfig: () => qualityManager?.getEffectiveConfig() ?? settingsStore.graphicsConfig,
+      onFpsSample: ({ fps, threeUpdateTimeMs, nowMs }) => {
+        if (!qualityManager) return;
+        const isHighComputeLoad = Boolean(uiStore.isHighComputeLoad);
+        const isEcoIdleThrottled = ecoStore.currentEcoState === 'idle';
+        let expectedTargetFps = 60;
+        let intentionalThrottleReason: IntentionalThrottleReason = 'none';
+
+        if (isHighComputeLoad) {
+          expectedTargetFps = 20;
+          intentionalThrottleReason = 'high_compute_load';
+        } else if (isEcoIdleThrottled) {
+          expectedTargetFps = 15;
+          intentionalThrottleReason = 'eco_idle';
+        }
+
+        if (
+          settingsStore.targetFps &&
+          settingsStore.targetFps !== 'unlimited' &&
+          settingsStore.targetFps !== 'auto'
+        ) {
+          const parsed = parseInt(settingsStore.targetFps, 10);
+          if (!Number.isNaN(parsed) && parsed > 0) {
+            if (parsed < expectedTargetFps) {
+              expectedTargetFps = parsed;
+            }
+            if (parsed < 58 && intentionalThrottleReason === 'none') {
+              intentionalThrottleReason = 'user_target_fps_sub60';
+            }
+          }
+        }
+
+        const isDiagnosticActive =
+          getDiagnosticLockOwner() !== null ||
+          getActiveDiagnosticFlags().overrideActive === true ||
+          Boolean(stage1Diagnostics?.isRenderLeaseActive());
+
+        const res = qualityManager.evaluateAdaptiveFrameSample({
+          fps,
+          threeUpdateTimeMs,
+          nowMs,
+          autoAdjustGraphics: Boolean(settingsStore.autoAdjustGraphics),
+          isDiagnosticActive,
+          isHighComputeLoad,
+          isEcoIdleThrottled,
+          expectedTargetFps,
+          intentionalThrottleReason,
+        });
+
+        if (res.changed) {
+          syncAdaptiveTelemetry(res.activeReason);
+        }
+      },
       getReactorState: () => props.state || uiStore.reactorState,
       getVoiceState: () => getVoiceState(),
       getIntensity: () => props.intensity,

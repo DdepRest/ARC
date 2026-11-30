@@ -1,4 +1,4 @@
-export type GraphicsPreset = 'Eco' | 'Balanced' | 'Cinematic';
+export type GraphicsPreset = 'Eco' | 'Balanced' | 'HighFidelity' | 'Cinematic' | 'Ultra';
 
 export type GraphicsAoMode = 'off' | 'light' | 'gtao';
 export type GraphicsShadowQuality = 'off' | 'contact' | 'soft1024' | 'soft2048';
@@ -8,7 +8,7 @@ export type GraphicsTextureResolution = 256 | 512 | 1024 | 2048;
 
 export interface GraphicsConfig {
   // 1. Anti-Aliasing & Resolution Scaling
-  msaaSamples: 0 | 2 | 4;
+  msaaSamples: 0 | 2 | 4 | 8 | 16;
   fxaaEnabled: boolean;
   targetDpr: 1.0 | 1.15 | 1.25 | 'auto';
   renderScale: 0.75 | 0.85 | 0.95 | 1.0 | 1.15 | 1.25;
@@ -51,7 +51,13 @@ export const GRAPHICS_STORAGE_KEYS = {
   legacyConfigV9: 'arc_graphics_config_v9',
 } as const;
 
-export const GRAPHICS_PRESET_ORDER: readonly GraphicsPreset[] = ['Eco', 'Balanced', 'Cinematic'] as const;
+export const GRAPHICS_PRESET_ORDER: readonly GraphicsPreset[] = [
+  'Eco',
+  'Balanced',
+  'HighFidelity',
+  'Cinematic',
+  'Ultra',
+] as const;
 
 export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
   Eco: {
@@ -63,9 +69,9 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
     anisotropy: 2,
     trilinearFiltering: false,
     pmremQuality: 'eco',
-    envMapIntensity: 75,
+    envMapIntensity: 85,
     bloomEnabled: true,
-    bloomStrength: 75,
+    bloomStrength: 80,
     bloomRadius: 0.35,
     bloomThreshold: 0.62,
     bloomResolutionScale: 0.35,
@@ -93,10 +99,10 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
     anisotropy: 8,
     trilinearFiltering: true,
     pmremQuality: 'standard',
-    envMapIntensity: 100,
+    envMapIntensity: 105,
     bloomEnabled: true,
     bloomStrength: 100,
-    bloomRadius: 0.45,
+    bloomRadius: 0.44,
     bloomThreshold: 0.56,
     bloomResolutionScale: 0.5,
     aoMode: 'light',
@@ -114,21 +120,51 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
     spatialAudioBands: true,
     particleDensity: 60,
   },
-  Cinematic: {
+  HighFidelity: {
     msaaSamples: 4,
-    fxaaEnabled: true,
-    targetDpr: 1.25,
+    fxaaEnabled: false,
+    targetDpr: 1.15,
     renderScale: 1.0,
     textureResolution: 1024,
+    anisotropy: 8,
+    trilinearFiltering: true,
+    pmremQuality: 'high',
+    envMapIntensity: 115,
+    bloomEnabled: true,
+    bloomStrength: 108,
+    bloomRadius: 0.48,
+    bloomThreshold: 0.54,
+    bloomResolutionScale: 0.65,
+    aoMode: 'gtao',
+    shadowQuality: 'soft1024',
+    volumetricRays: true,
+    colorGrading: true,
+    vignetteStrength: 0.15,
+    dofEnabled: false,
+    colorBufferPrecision: 'halfFloat',
+    dynamicPointLights: 'standard',
+    glslPlasmaShader: true,
+    sphericalHarmonics: true,
+    springPhysics: true,
+    shockwavesEnabled: true,
+    spatialAudioBands: true,
+    particleDensity: 100,
+  },
+  Cinematic: {
+    msaaSamples: 8,
+    fxaaEnabled: false,
+    targetDpr: 1.25,
+    renderScale: 1.0,
+    textureResolution: 2048,
     anisotropy: 16,
     trilinearFiltering: true,
     pmremQuality: 'high',
-    envMapIntensity: 120,
+    envMapIntensity: 122,
     bloomEnabled: true,
-    bloomStrength: 115,
-    bloomRadius: 0.55,
+    bloomStrength: 116,
+    bloomRadius: 0.52,
     bloomThreshold: 0.52,
-    bloomResolutionScale: 0.65,
+    bloomResolutionScale: 0.8,
     aoMode: 'gtao',
     shadowQuality: 'soft1024',
     volumetricRays: true,
@@ -144,16 +180,63 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
     spatialAudioBands: true,
     particleDensity: 100,
   },
+  Ultra: {
+    msaaSamples: 16,
+    fxaaEnabled: false,
+    targetDpr: 'auto',
+    renderScale: 1.15,
+    textureResolution: 2048,
+    anisotropy: 16,
+    trilinearFiltering: true,
+    pmremQuality: 'high',
+    envMapIntensity: 128,
+    bloomEnabled: true,
+    bloomStrength: 124,
+    bloomRadius: 0.56,
+    bloomThreshold: 0.5,
+    bloomResolutionScale: 1.0,
+    aoMode: 'gtao',
+    shadowQuality: 'soft2048',
+    volumetricRays: true,
+    colorGrading: true,
+    vignetteStrength: 0.2,
+    dofEnabled: false,
+    colorBufferPrecision: 'halfFloat',
+    dynamicPointLights: 'full',
+    glslPlasmaShader: true,
+    sphericalHarmonics: true,
+    springPhysics: true,
+    shockwavesEnabled: true,
+    spatialAudioBands: true,
+    particleDensity: 100,
+  },
 };
 
 /**
- * Runtime-only temporary Showcase configuration override.
- * Never persisted to localStorage and never part of GRAPHICS_PRESETS.
+ * Exact pre-ARC-067 v10 factory preset definitions for Eco, Balanced, and Cinematic.
+ * Used during storage load to upgrade unmodified old v10/v9 factory configs to the new ARC-067 defaults
+ * while preserving user-modified configurations untouched.
  */
+export const LEGACY_V10_FACTORY_PRESETS: Readonly<Record<'Eco' | 'Balanced' | 'Cinematic', GraphicsConfig>> = {
+  Eco: { ...GRAPHICS_PRESETS.Eco, envMapIntensity: 75, bloomStrength: 75 },
+  Balanced: { ...GRAPHICS_PRESETS.Balanced, envMapIntensity: 100, bloomRadius: 0.45 },
+  Cinematic: {
+    ...GRAPHICS_PRESETS.Cinematic,
+    msaaSamples: 4,
+    fxaaEnabled: true,
+    textureResolution: 1024,
+    envMapIntensity: 120,
+    bloomStrength: 115,
+    bloomRadius: 0.55,
+    bloomResolutionScale: 0.65,
+  },
+};
+
+/** Runtime-only temporary Showcase configuration override (never persisted to localStorage). */
 export const SHOWCASE_CONFIG_OVERRIDE: Readonly<GraphicsConfig> = Object.freeze({
-  msaaSamples: 4,
-  fxaaEnabled: true,
-  targetDpr: 1.25,
+  msaaSamples: 16,
+  fxaaEnabled: false,
+  targetDpr: 'auto',
   renderScale: 1.15,
   textureResolution: 2048,
   anisotropy: 16,
@@ -161,10 +244,10 @@ export const SHOWCASE_CONFIG_OVERRIDE: Readonly<GraphicsConfig> = Object.freeze(
   pmremQuality: 'high',
   envMapIntensity: 135,
   bloomEnabled: true,
-  bloomStrength: 125,
+  bloomStrength: 130,
   bloomRadius: 0.6,
   bloomThreshold: 0.48,
-  bloomResolutionScale: 0.8,
+  bloomResolutionScale: 1.0,
   aoMode: 'gtao',
   shadowQuality: 'soft2048',
   volumetricRays: true,
@@ -189,7 +272,7 @@ export interface GraphicsPresetMetadata {
   visualHighlightsRu: string;
   performanceLevelRu: string;
   specsRu: string;
-  level: 1 | 2 | 3;
+  level: 1 | 2 | 3 | 4 | 5;
 }
 
 export const GRAPHICS_PRESET_META: Record<GraphicsPreset, GraphicsPresetMetadata> = {
@@ -208,53 +291,65 @@ export const GRAPHICS_PRESET_META: Record<GraphicsPreset, GraphicsPresetMetadata
     code: 'BALANCED',
     titleRu: 'Сбалансированный',
     purposeRu: 'Основной повседневный режим для постоянной работы помощника',
-    visualHighlightsRu: 'Полный PBR-набор, студийный PMREM, MSAA 2x, 16-bit HDR, лёгкий GTAO и контактная глубина',
+    visualHighlightsRu: 'Полный PBR-набор, студийный PMREM, MSAA 2x, 16-bit HDR, лёгкий AO и контактная глубина',
     performanceLevelRu: 'Оптимальный баланс · Стабильные 60 FPS',
     specsRu: 'MSAA 2x · Scale 100% · Tex 1024 · Light AO · HDR',
     level: 2,
+  },
+  HighFidelity: {
+    id: 'HighFidelity',
+    code: 'HIGH FIDELITY',
+    titleRu: 'Высокая чёткость',
+    purposeRu: 'Современные GPU среднего и высокого класса с акцентом на детализацию металла',
+    visualHighlightsRu: 'HD PMREM, мягкие тени 1024, GTAO, объёмные лучи, MSAA 4x и сфокусированный HDR-контур',
+    performanceLevelRu: 'Повышенная нагрузка · Дискретные GPU',
+    specsRu: 'MSAA 4x · DPR 1.15x · Tex 1024 · GTAO · Тени 1024',
+    level: 3,
   },
   Cinematic: {
     id: 'Cinematic',
     code: 'CINEMATIC',
     titleRu: 'Кинематографичный',
-    purposeRu: 'Дискретные GPU, максимальное постоянное качество без стресс-теста',
-    visualHighlightsRu: 'HD PMREM, мягкие тени 1024, GTAO, объёмные лучи, цветокоррекция, MSAA 4x + FXAA, полный свет',
-    performanceLevelRu: 'Высокая нагрузка · Дискретные GPU',
-    specsRu: 'MSAA 4x + FXAA · DPR 1.25x · GTAO · Тени 1024 · Лучи',
-    level: 3,
+    purposeRu: 'Производительные дискретные GPU, глубокий красный свет и текстуры 2K',
+    visualHighlightsRu: 'Текстуры 2048, анизотропия 16x, MSAA 8x, полный контур красных источников и мягкие тени 1024',
+    performanceLevelRu: 'Высокая нагрузка · Мощные дискретные GPU',
+    specsRu: 'MSAA 8x · DPR 1.25x · Tex 2048 · GTAO · Полный свет',
+    level: 4,
+  },
+  Ultra: {
+    id: 'Ultra',
+    code: 'ULTRA',
+    titleRu: 'Ультра-эталон',
+    purposeRu: 'Флагманские GPU, максимальное постоянное качество без ограничений',
+    visualHighlightsRu: 'MSAA 16x (с авто-адаптацией под GPU), суперсэмплинг 115%, тени 2048, Bloom 100% и 2K PBR',
+    performanceLevelRu: 'Максимальная постоянная нагрузка · Энтузиаст GPU',
+    specsRu: 'MSAA 16x · Scale 115% · Tex 2048 · Тени 2048 · Bloom 1.0x',
+    level: 5,
   },
 };
 
 export function isValidGraphicsPreset(value: unknown): value is GraphicsPreset {
-  return value === 'Eco' || value === 'Balanced' || value === 'Cinematic';
+  return value === 'Eco' || value === 'Balanced' || value === 'HighFidelity' || value === 'Cinematic' || value === 'Ultra';
 }
 
 export function resolveValidGraphicsPreset(
   value: unknown,
   fallbackConfig?: Partial<GraphicsConfig> | Partial<Record<string, unknown>> | null
 ): GraphicsPreset {
-  if (isValidGraphicsPreset(value)) {
-    return value;
-  }
+  if (isValidGraphicsPreset(value)) return value;
   if (typeof value === 'string') {
     const mapped = mapLegacyPresetName(value);
-    if (mapped === 'Eco' || mapped === 'Balanced' || mapped === 'Cinematic') {
-      return mapped;
-    }
+    if (isValidGraphicsPreset(mapped)) return mapped;
     if (mapped === 'Custom' && fallbackConfig && typeof fallbackConfig === 'object') {
       return detectClosestPreset(fallbackConfig);
     }
   }
-  if (fallbackConfig && typeof fallbackConfig === 'object') {
-    return detectClosestPreset(fallbackConfig);
-  }
+  if (fallbackConfig && typeof fallbackConfig === 'object') return detectClosestPreset(fallbackConfig);
   return 'Balanced';
 }
 
 export function cloneGraphicsConfig(config: GraphicsConfig | null | undefined): GraphicsConfig {
-  if (!config || typeof config !== 'object') {
-    return { ...GRAPHICS_PRESETS.Balanced };
-  }
+  if (!config || typeof config !== 'object') return { ...GRAPHICS_PRESETS.Balanced };
   return { ...config };
 }
 
@@ -262,18 +357,22 @@ export function isSameGraphicsConfig(
   a: GraphicsConfig | null | undefined,
   b: GraphicsConfig | null | undefined
 ): boolean {
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
-    return false;
-  }
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   const keys = Object.keys(GRAPHICS_PRESETS.Balanced) as Array<keyof GraphicsConfig>;
   return keys.every((k) => {
     const va = a[k];
     const vb = b[k];
-    if (typeof va === 'number' && typeof vb === 'number') {
-      return Math.abs(va - vb) < 0.001;
-    }
-    return va === vb;
+    return typeof va === 'number' && typeof vb === 'number' ? Math.abs(va - vb) < 0.001 : va === vb;
   });
+}
+
+export function isExactLegacyFactoryConfig(
+  preset: GraphicsPreset,
+  rawConfig: Partial<Record<string, unknown>> | null | undefined
+): boolean {
+  if (!rawConfig || typeof rawConfig !== 'object') return false;
+  if (preset !== 'Eco' && preset !== 'Balanced' && preset !== 'Cinematic') return false;
+  return isSameGraphicsConfig(normalizeGraphicsConfig(rawConfig, preset), LEGACY_V10_FACTORY_PRESETS[preset]);
 }
 
 export function isPresetModified(
@@ -281,11 +380,8 @@ export function isPresetModified(
   config: GraphicsConfig | null | undefined
 ): boolean {
   const safePreset = resolveValidGraphicsPreset(preset, config);
-  const presetConfig = GRAPHICS_PRESETS[safePreset];
-  if (!config || typeof config !== 'object') {
-    return false;
-  }
-  return !isSameGraphicsConfig(config, presetConfig);
+  if (!config || typeof config !== 'object') return false;
+  return !isSameGraphicsConfig(config, GRAPHICS_PRESETS[safePreset]);
 }
 
 export function normalizeGraphicsConfig(
@@ -300,10 +396,14 @@ export function normalizeGraphicsConfig(
   const num = (v: unknown, fallback: number, min: number, max: number): number =>
     typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
 
-  if (raw.msaaSamples === 0 || raw.msaaSamples === 2 || raw.msaaSamples === 4) {
+  if (raw.msaaSamples === 0 || raw.msaaSamples === 2 || raw.msaaSamples === 4 || raw.msaaSamples === 8 || raw.msaaSamples === 16) {
     base.msaaSamples = raw.msaaSamples;
-  } else if (raw.msaaSamples === 8) {
-    base.msaaSamples = 4;
+  } else if (typeof raw.msaaSamples === 'number' && Number.isFinite(raw.msaaSamples)) {
+    if (raw.msaaSamples <= 0) base.msaaSamples = 0;
+    else if (raw.msaaSamples <= 2) base.msaaSamples = 2;
+    else if (raw.msaaSamples <= 4) base.msaaSamples = 4;
+    else if (raw.msaaSamples <= 8) base.msaaSamples = 8;
+    else base.msaaSamples = 16;
   }
 
   if (typeof raw.fxaaEnabled === 'boolean') base.fxaaEnabled = raw.fxaaEnabled;
@@ -375,7 +475,6 @@ export function normalizeGraphicsConfig(
   if (typeof raw.volumetricRays === 'boolean') base.volumetricRays = raw.volumetricRays;
   if (typeof raw.colorGrading === 'boolean') base.colorGrading = raw.colorGrading;
   base.vignetteStrength = Number(num(raw.vignetteStrength, base.vignetteStrength, 0, 0.35).toFixed(2));
-  // Permanent persisted configs never keep Showcase DOF forced on
   base.dofEnabled = false;
 
   if (raw.colorBufferPrecision === 'halfFloat' || raw.colorBufferPrecision === 'unsignedByte') {
@@ -405,10 +504,6 @@ export function normalizeGraphicsConfig(
   return base;
 }
 
-/**
- * Finds the nearest permanent preset ('Eco' | 'Balanced' | 'Cinematic')
- * for legacy Custom configs based on weighted GPU load distance.
- */
 export function detectClosestPreset(
   raw: Partial<GraphicsConfig> | Partial<Record<string, unknown>> | null | undefined
 ): GraphicsPreset {
@@ -438,12 +533,16 @@ export function mapLegacyPresetName(legacyName: string | null | undefined): Grap
       return 'Eco';
     case 'Balanced':
     case 'Medium':
-    case 'High':
       return 'Balanced';
+    case 'HighFidelity':
+    case 'High Fidelity':
+    case 'High':
+      return 'HighFidelity';
     case 'Cinematic':
     case 'Ultra':
-    case 'UltraPlus':
       return 'Cinematic';
+    case 'UltraPlus':
+      return 'Ultra';
     case 'Custom':
       return 'Custom';
     default:
@@ -458,10 +557,6 @@ export interface MigratedGraphicsState {
   migratedFromLegacy: boolean;
 }
 
-/**
- * Deterministic one-time migration from legacy v1..v9 storage to v10.
- * Writes v10 first and verifies readback; never corrupts or deletes legacy keys on failure.
- */
 export function loadAndMigrateGraphicsStorage(storage?: Pick<Storage, 'getItem' | 'setItem'> | null): MigratedGraphicsState {
   const ls = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
   const fallback: MigratedGraphicsState = {
@@ -482,20 +577,26 @@ export function loadAndMigrateGraphicsStorage(storage?: Pick<Storage, 'getItem' 
       let config = cloneGraphicsConfig(GRAPHICS_PRESETS[v10PresetRaw]);
       if (v10ConfigRaw) {
         try {
-          config = normalizeGraphicsConfig(JSON.parse(v10ConfigRaw), v10PresetRaw);
+          const parsedV10 = JSON.parse(v10ConfigRaw);
+          if (parsedV10 && typeof parsedV10 === 'object') {
+            if (isExactLegacyFactoryConfig(v10PresetRaw, parsedV10)) {
+              config = cloneGraphicsConfig(GRAPHICS_PRESETS[v10PresetRaw]);
+              try {
+                ls.setItem(GRAPHICS_STORAGE_KEYS.configV10, JSON.stringify(config));
+              } catch {
+                // Ignore storage write error during factory preset refresh
+              }
+            } else {
+              config = normalizeGraphicsConfig(parsedV10, v10PresetRaw);
+            }
+          }
         } catch {
           config = cloneGraphicsConfig(GRAPHICS_PRESETS[v10PresetRaw]);
         }
       }
-      return {
-        preset: v10PresetRaw,
-        config,
-        userSelected: v10UserSelected,
-        migratedFromLegacy: false,
-      };
+      return { preset: v10PresetRaw, config, userSelected: v10UserSelected, migratedFromLegacy: false };
     }
 
-    // Read legacy v9..v1 keys
     const legacyPresetRaw =
       ls.getItem('arc_graphics_preset_v9') ||
       ls.getItem('arc_graphics_preset_v8') ||
@@ -512,9 +613,7 @@ export function loadAndMigrateGraphicsStorage(storage?: Pick<Storage, 'getItem' 
     if (legacyConfigRaw) {
       try {
         const parsed = JSON.parse(legacyConfigRaw);
-        if (parsed && typeof parsed === 'object') {
-          parsedLegacyConfig = parsed;
-        }
+        if (parsed && typeof parsed === 'object') parsedLegacyConfig = parsed;
       } catch {
         parsedLegacyConfig = null;
       }
@@ -526,9 +625,13 @@ export function loadAndMigrateGraphicsStorage(storage?: Pick<Storage, 'getItem' 
     let migratedFromLegacy = false;
     let userSelected = false;
 
-    if (mapped === 'Eco' || mapped === 'Balanced' || mapped === 'Cinematic') {
+    if (isValidGraphicsPreset(mapped)) {
       targetPreset = mapped;
-      targetConfig = cloneGraphicsConfig(GRAPHICS_PRESETS[mapped]);
+      targetConfig = parsedLegacyConfig
+        ? isExactLegacyFactoryConfig(mapped, parsedLegacyConfig)
+          ? cloneGraphicsConfig(GRAPHICS_PRESETS[mapped])
+          : normalizeGraphicsConfig(parsedLegacyConfig, mapped)
+        : cloneGraphicsConfig(GRAPHICS_PRESETS[mapped]);
       migratedFromLegacy = true;
       userSelected = true;
     } else if (mapped === 'Custom' || parsedLegacyConfig) {
@@ -539,7 +642,6 @@ export function loadAndMigrateGraphicsStorage(storage?: Pick<Storage, 'getItem' 
       migratedFromLegacy = true;
       userSelected = true;
     } else if (legacyPresetRaw !== null || legacyConfigRaw !== null) {
-      // Corrupted legacy value -> safe Balanced fallback
       targetPreset = 'Balanced';
       targetConfig = cloneGraphicsConfig(GRAPHICS_PRESETS.Balanced);
       migratedFromLegacy = true;
@@ -547,26 +649,17 @@ export function loadAndMigrateGraphicsStorage(storage?: Pick<Storage, 'getItem' 
     }
 
     if (migratedFromLegacy) {
-      // Write v10 first and verify before concluding migration
       try {
         ls.setItem(GRAPHICS_STORAGE_KEYS.presetV10, targetPreset);
         ls.setItem(GRAPHICS_STORAGE_KEYS.configV10, JSON.stringify(targetConfig));
         ls.setItem(GRAPHICS_STORAGE_KEYS.userSelectedV10, String(userSelected));
-        const verify = ls.getItem(GRAPHICS_STORAGE_KEYS.presetV10);
-        if (!isValidGraphicsPreset(verify)) {
-          return fallback;
-        }
+        if (!isValidGraphicsPreset(ls.getItem(GRAPHICS_STORAGE_KEYS.presetV10))) return fallback;
       } catch {
-        // Storage write failed; keep in-memory migrated result without touching legacy keys
+        // Storage write failed; keep in-memory migrated result
       }
     }
 
-    return {
-      preset: targetPreset,
-      config: targetConfig,
-      userSelected,
-      migratedFromLegacy,
-    };
+    return { preset: targetPreset, config: targetConfig, userSelected, migratedFromLegacy };
   } catch {
     return fallback;
   }
@@ -578,14 +671,14 @@ export function presetToLegacyQuality(
 ): 'Low' | 'Medium' | 'High' {
   const safePreset = resolveValidGraphicsPreset(preset);
   if (safePreset === 'Eco') return 'Low';
-  if (safePreset === 'Cinematic') return 'High';
+  if (safePreset === 'HighFidelity' || safePreset === 'Cinematic' || safePreset === 'Ultra') return 'High';
   if (config && (config.aoMode === 'gtao' || config.msaaSamples >= 4)) return 'High';
   return 'Medium';
 }
 
 export function legacyQualityToPreset(quality: 'Low' | 'Medium' | 'High'): GraphicsPreset {
   if (quality === 'Low') return 'Eco';
-  if (quality === 'High') return 'Cinematic';
+  if (quality === 'High') return 'HighFidelity';
   return 'Balanced';
 }
 
@@ -598,14 +691,16 @@ export function estimateGpuLoadScore(configInput: GraphicsConfig | null | undefi
   const config = configInput && typeof configInput === 'object' ? configInput : GRAPHICS_PRESETS.Balanced;
   let score = 10;
 
-  if (config.msaaSamples === 2) score += 8;
-  else if (config.msaaSamples === 4) score += 16;
+  if (config.msaaSamples === 2) score += 6;
+  else if (config.msaaSamples === 4) score += 11;
+  else if (config.msaaSamples === 8) score += 16;
+  else if (config.msaaSamples === 16) score += 21;
 
   if (config.fxaaEnabled) score += 3;
 
   const dprNum = config.targetDpr === 'auto' ? 1.15 : config.targetDpr;
   const effectiveScale = dprNum * config.renderScale;
-  score += Math.round(Math.min(22, Math.max(0, (effectiveScale - 0.8) * 26)));
+  score += Math.round(Math.min(22, Math.max(0, (effectiveScale - 0.8) * 24)));
 
   if (config.textureResolution >= 2048) score += 8;
   else if (config.textureResolution >= 1024) score += 4;
@@ -620,23 +715,24 @@ export function estimateGpuLoadScore(configInput: GraphicsConfig | null | undefi
   if (config.pmremQuality === 'standard') score += 3;
   else if (config.pmremQuality === 'high') score += 6;
 
-  if (config.aoMode === 'light') score += 6;
-  else if (config.aoMode === 'gtao') score += 13;
+  if (config.aoMode === 'light') score += 5;
+  else if (config.aoMode === 'gtao') score += 11;
 
   if (config.shadowQuality === 'contact') score += 3;
-  else if (config.shadowQuality === 'soft1024') score += 9;
-  else if (config.shadowQuality === 'soft2048') score += 14;
+  else if (config.shadowQuality === 'soft1024') score += 8;
+  else if (config.shadowQuality === 'soft2048') score += 13;
 
   if (config.bloomEnabled) {
-    score += 5;
-    if (config.bloomResolutionScale >= 0.8) score += 4;
+    score += 4;
+    if (config.bloomResolutionScale >= 1.0) score += 5;
+    else if (config.bloomResolutionScale >= 0.8) score += 3;
     else if (config.bloomResolutionScale >= 0.65) score += 2;
   }
 
-  if (config.volumetricRays) score += 5;
+  if (config.volumetricRays) score += 4;
   if (config.colorGrading) score += 2;
   if (config.dofEnabled) score += 8;
-  if (config.colorBufferPrecision === 'halfFloat') score += 4;
+  if (config.colorBufferPrecision === 'halfFloat') score += 3;
 
   if (config.dynamicPointLights === 'standard') score += 3;
   else if (config.dynamicPointLights === 'full') score += 6;
@@ -648,14 +744,8 @@ export function estimateGpuLoadScore(configInput: GraphicsConfig | null | undefi
   else if (config.particleDensity >= 25) score += 1;
 
   const percent = Math.min(100, Math.max(12, score));
-  if (percent <= 32) {
-    return { percent, labelRu: 'Низкая · Экономичный контур', labelEn: 'Low · Eco Profile', tier: 'low' };
-  }
-  if (percent <= 62) {
-    return { percent, labelRu: 'Умеренная · Повседневный баланс', labelEn: 'Moderate · Balanced', tier: 'moderate' };
-  }
-  if (percent <= 86) {
-    return { percent, labelRu: 'Высокая · Кинематографичный рендер', labelEn: 'High · Cinematic', tier: 'high' };
-  }
-  return { percent, labelRu: 'Максимальная · Демонстрационный пик', labelEn: 'Maximum · Showcase Peak', tier: 'extreme' };
+  if (percent <= 32) return { percent, labelRu: 'Низкая · Экономичный контур', labelEn: 'Low · Eco Profile', tier: 'low' };
+  if (percent <= 60) return { percent, labelRu: 'Умеренная · Повседневный баланс', labelEn: 'Moderate · Balanced', tier: 'moderate' };
+  if (percent <= 86) return { percent, labelRu: 'Высокая · Кинематографичный рендер', labelEn: 'High · Cinematic', tier: 'high' };
+  return { percent, labelRu: 'Максимальная · Ультра / Витрина', labelEn: 'Maximum · Ultra / Showcase', tier: 'extreme' };
 }

@@ -216,9 +216,9 @@ describe("ARC-062 — Reactor Lighting & Optical Clarity Recalibration", () => {
     expect(mats.opticGlass.clearcoat).toBeLessThanOrEqual(0.65);
     expect(mats.opticGlass.opacity).toBeCloseTo(0.14, 4);
 
-    // Base envMapIntensity restrained even at Cinematic (120%)
+    // Base envMapIntensity restrained even at Cinematic (122%)
     mats.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, null);
-    expect(mats.anodizedBlack.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.anodizedBlack * 1.2, 4);
+    expect(mats.anodizedBlack.envMapIntensity).toBeCloseTo(BASE_ENV_MAP_INTENSITY.anodizedBlack * 1.22, 4);
     expect(mats.anodizedBlack.envMapIntensity).toBeLessThan(0.95);
     expect(mats.opticGlass.envMapIntensity).toBeLessThan(1.05);
 
@@ -227,8 +227,8 @@ describe("ARC-062 — Reactor Lighting & Optical Clarity Recalibration", () => {
   });
 
   it("4. enforces localized Bloom threshold, radius cap (overriding state-driver wide radius), and strength ceilings with zero allocations", () => {
-    expect(mapBloomRadius(0.2)).toBeCloseTo(0.10, 5);
-    expect(mapBloomRadius(0.8)).toBeCloseTo(0.20, 5);
+    expect(mapBloomRadius(0.2)).toBeCloseTo(0.12, 5);
+    expect(mapBloomRadius(0.8)).toBeCloseTo(0.28, 5);
 
     const scene = new THREE.Scene();
     const materials = createReactorMaterials("crimson");
@@ -278,20 +278,21 @@ describe("ARC-062 — Reactor Lighting & Optical Clarity Recalibration", () => {
     };
 
     const cases: Array<{
-      preset: "Eco" | "Balanced" | "Cinematic";
+      preset: "Eco" | "Balanced" | "HighFidelity" | "Cinematic" | "Ultra";
       minThreshold: number;
       maxRadius: number;
       maxStrength: number;
     }> = [
-      { preset: "Eco", minThreshold: 0.76, maxRadius: 0.14, maxStrength: 0.23 },
-      { preset: "Balanced", minThreshold: 0.70, maxRadius: 0.17, maxStrength: 0.30 },
-      { preset: "Cinematic", minThreshold: 0.66, maxRadius: 0.20, maxStrength: 0.34 },
+      { preset: "Eco", minThreshold: 0.62, maxRadius: 0.17, maxStrength: 0.28 },
+      { preset: "Balanced", minThreshold: 0.56, maxRadius: 0.19, maxStrength: 0.35 },
+      { preset: "HighFidelity", minThreshold: 0.54, maxRadius: 0.20, maxStrength: 0.37 },
+      { preset: "Cinematic", minThreshold: 0.52, maxRadius: 0.21, maxStrength: 0.40 },
+      { preset: "Ultra", minThreshold: 0.50, maxRadius: 0.22, maxStrength: 0.43 },
     ];
 
     for (const c of cases) {
       input.effectiveConfig = GRAPHICS_PRESETS[c.preset];
       for (let i = 0; i < 25; i++) {
-        // Simulate reactor-state-driver.ts:682-685 setting wider radius & lower threshold before updateEnergy()
         postfx.bloomPass.radius = 0.32;
         postfx.bloomPass.threshold = 0.52;
         energy.updateEnergy(0.016, input);

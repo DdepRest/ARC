@@ -51,6 +51,7 @@ describe('CSP Configuration & Origin Validator', () => {
     const imgSrc = policy.match(/img-src\s+([^;]+);/)?.[1] || '';
     expect(imgSrc).not.toMatch(/(?:^|\s)https:(?:\s|$)/);
     expect(imgSrc).toContain('https://*.userapi.com');
+    expect(imgSrc).toContain('https://*.vkuserphoto.ru');
 
     const fontSrc = policy.match(/font-src\s+([^;]+);/)?.[1] || '';
     expect(fontSrc).toBe("'self' data:");

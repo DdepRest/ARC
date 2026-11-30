@@ -571,7 +571,7 @@ describe('ARC-065 — One-Click Automated Reactor Diagnostics (Rev 9)', () => {
     });
     const cfgCopy = qm.getEffectiveConfig();
     cfgCopy.envMapIntensity = 999;
-    expect(qm.getEffectiveConfig().envMapIntensity).toBe(100);
+    expect(qm.getEffectiveConfig().envMapIntensity).toBe(GRAPHICS_PRESETS.Balanced.envMapIntensity);
 
     const ovCopy = qm.getAdaptiveOverrides();
     ovCopy.renderScale = 0.5;

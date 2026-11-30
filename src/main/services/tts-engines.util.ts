@@ -53,6 +53,8 @@ export async function synthesizeEdgeTtsFile(text: string): Promise<string> {
   return tempFile;
 }
 
+let lastReportedDspError: string | null = null;
+
 export async function synthesizeSileroTtsFile(params: {
   text: string;
   cacheKey: string;
@@ -88,16 +90,23 @@ export async function synthesizeSileroTtsFile(params: {
       try { if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile); } catch {}
       return null;
     }
-    if (response.headers['x-dsp-error']) {
-      console.warn(`[TTS] DSP skipped: Python server returned X-DSP-Error: ${response.headers['x-dsp-error']}`);
-      logger.warn(`[TTS] DSP skipped: Python server returned X-DSP-Error: ${response.headers['x-dsp-error']}`);
+    const dspErrHeader = response.headers['x-dsp-error'] ? String(response.headers['x-dsp-error']) : null;
+    if (dspErrHeader) {
       const wins = BrowserWindow.getAllWindows().filter((w: any) => w && !w.isDestroyed?.() && !w.webContents?.isDestroyed?.());
-      if (wins.length > 0) {
-        wins[0].webContents.send('app:toast', { message: `Голос: без обработки (ошибка: ${response.headers['x-dsp-error']})`, type: 'error' });
+      if (lastReportedDspError !== dspErrHeader) {
+        lastReportedDspError = dspErrHeader;
+        logger.warn(`[TTS] DSP skipped: Python server returned X-DSP-Error: ${dspErrHeader}`);
+        if (wins.length > 0 && dspErrHeader !== 'ffmpeg_unavailable') {
+          wins[0].webContents.send('app:toast', { message: `Голос: без обработки (ошибка: ${dspErrHeader})`, type: 'warning' });
+        }
       }
+    } else {
+      lastReportedDspError = null;
     }
     await fs.promises.writeFile(tempFile, Buffer.from(response.data));
-    cacheService.put(params.cacheKey, tempFile, params.isSpeedTier);
+    if (!dspErrHeader) {
+      cacheService.put(params.cacheKey, tempFile, params.isSpeedTier);
+    }
     return tempFile;
   } catch (err: any) {
     try { if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile); } catch {}

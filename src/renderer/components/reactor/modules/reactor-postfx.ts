@@ -8,11 +8,16 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import type { GraphicsConfig } from '../../../features/settings/logic/graphics-presets';
-import type { GpuCapabilities } from './reactor-gpu-capabilities';
+import {
+  resolveSupportedMsaaForFormat,
+  type GpuCapabilities,
+} from './reactor-gpu-capabilities';
 import {
   ColorGradingVignetteShader,
   GTAO_DENOISE_CONFIG,
+  mapBaseBloomStrength,
   mapBloomRadius,
+  mapBloomThreshold,
   resolveAutoDprCap,
   resolveEffectiveFxaa,
   resolveGtaoPassSettings,
@@ -64,10 +69,7 @@ export function createReactorPostFX(
   };
 
   const resolveSamples = (cfg: GraphicsConfig, caps: GpuCapabilities): number => {
-    if (!caps.isWebGL2 || caps.isSoftwareGl || caps.maxSamples <= 0 || cfg.msaaSamples <= 0) {
-      return 0;
-    }
-    return Math.min(caps.maxSamples, cfg.msaaSamples);
+    return resolveSupportedMsaaForFormat(cfg.msaaSamples, cfg.colorBufferPrecision, caps);
   };
 
   const computeEffectiveDpr = (cfg: GraphicsConfig, caps: GpuCapabilities): number => {
@@ -157,9 +159,9 @@ export function createReactorPostFX(
       Math.max(1, Math.round(currentWidth * effectiveDpr * initBloomScale)),
       Math.max(1, Math.round(currentHeight * effectiveDpr * initBloomScale))
     ),
-    0.20 * (activeConfig.bloomStrength / 100),
+    mapBaseBloomStrength(activeConfig.bloomStrength),
     mapBloomRadius(activeConfig.bloomRadius),
-    Math.max(0.68, Math.min(0.92, activeConfig.bloomThreshold))
+    mapBloomThreshold(activeConfig.bloomThreshold)
   );
   bloomPass.enabled = activeConfig.bloomEnabled;
   composer.addPass(bloomPass);
@@ -240,8 +242,9 @@ export function createReactorPostFX(
     }
 
     bloomPass.enabled = activeConfig.bloomEnabled;
+    bloomPass.strength = mapBaseBloomStrength(activeConfig.bloomStrength);
     bloomPass.radius = mapBloomRadius(activeConfig.bloomRadius);
-    bloomPass.threshold = Math.max(0.68, Math.min(0.92, activeConfig.bloomThreshold));
+    bloomPass.threshold = mapBloomThreshold(activeConfig.bloomThreshold);
 
     const wantGrading = activeConfig.colorGrading;
     const vig = Math.max(0, Math.min(0.35, activeConfig.vignetteStrength));

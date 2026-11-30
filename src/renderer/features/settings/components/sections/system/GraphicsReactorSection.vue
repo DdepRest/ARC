@@ -4,7 +4,7 @@
       variant="workspace"
       categoryLabel="Система · Подсистема 01"
       title="Графика и 3D-Ядро"
-      description="Единый кинематографичный движок 3D-реактора WebGL2: профили Eco / Balanced / Cinematic, временный режим Showcase и тонкая настройка PBR-конвейера."
+      description="Единый кинематографичный движок 3D-реактора WebGL2: 5 постоянных профилей (Eco / Balanced / High Fidelity / Cinematic / Ultra), временный режим Showcase и тонкая настройка PBR-конвейера."
       :statusLabel="headerStatusLabel"
       statusTone="accent"
       blockCountText="Профили · Showcase · Расширенные"
@@ -54,9 +54,20 @@
             <SettingsRow id="system.gfx.adaptive" label="Адаптивное управление производительностью" description="Автоматическое ступенчатое снижение нагрузки при просадках FPS ниже 55 с возвратом при стабильных 60 FPS." data-search="адаптивное качество авто fps adaptive performance фиксированное">
               <ArcToggle v-model="store.autoAdjustGraphics" />
             </SettingsRow>
-            <SettingsRow id="system.gfx.msaa" label="Аппаратное сглаживание (WebGL2 MSAA)" description="Мультисэмплинг геометрии во фреймбуфере EffectComposer (до 4x, ограничивается возможностями GPU)." data-search="msaa сглаживание антиалиасинг мультисэмплинг 2x 4x">
-              <div class="inline-flex gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-                <button v-for="opt in msaaOptions" :key="opt.value" type="button" @click="store.updateGraphicsParam('msaaSamples', opt.value)" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer" :class="btnClass(cfg.msaaSamples === opt.value)">{{ opt.label }}</button>
+            <SettingsRow id="system.gfx.msaa" label="Аппаратное сглаживание (WebGL2 MSAA)" :description="msaaRowDescription" data-search="msaa сглаживание антиалиасинг мультисэмплинг 2x 4x 8x 16x">
+              <div class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
+                <button
+                  v-for="opt in msaaOptions"
+                  :key="opt.value"
+                  type="button"
+                  :disabled="!isMsaaTierSelectable(opt.value)"
+                  :title="msaaTierTitle(opt.value)"
+                  @click="isMsaaTierSelectable(opt.value) && store.updateGraphicsParam('msaaSamples', opt.value)"
+                  class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  :class="btnClass(cfg.msaaSamples === opt.value)"
+                >
+                  {{ opt.label }}
+                </button>
               </div>
             </SettingsRow>
             <SettingsRow id="system.gfx.fxaa" label="Экранное пост-сглаживание (FXAA)" description="Проход сглаживания высококонтрастных кромок после OutputPass в пространстве sRGB." data-search="fxaa пост сглаживание шейдер блики контуры">
@@ -225,19 +236,63 @@ const headerStatusLabel = computed(() =>
   store.showcaseActive ? 'SHOWCASE АКТИВЕН' : `ПРОФИЛЬ: ${presetBadgeText.value}`
 );
 
-const summaryItems = computed<SummaryStripItem[]>(() => [
-  { label: 'Профиль рендера', value: activeMeta.value.code, tone: 'accent', detail: `Масштаб ${Math.round(cfg.value.renderScale * 100)}% · Tex ${cfg.value.textureResolution}` },
-  { label: 'Сглаживание', value: cfg.value.msaaSamples > 0 ? `MSAA ${cfg.value.msaaSamples}x` : (cfg.value.fxaaEnabled ? 'FXAA' : 'Выкл'), tone: cfg.value.msaaSamples > 0 || cfg.value.fxaaEnabled ? 'accent' : 'off', detail: cfg.value.fxaaEnabled ? 'FXAA после OutputPass' : 'Без FXAA' },
-  { label: 'Освещение и AO', value: cfg.value.aoMode === 'gtao' ? 'GTAO' : cfg.value.aoMode === 'light' ? 'Light AO' : 'AO Выкл', tone: cfg.value.aoMode !== 'off' ? 'default' : 'off', detail: `Тени: ${cfg.value.shadowQuality} · ${cfg.value.colorBufferPrecision === 'halfFloat' ? 'HDR' : '8-bit'}` },
-  { label: 'Адаптивность', value: store.autoAdjustGraphics ? 'Авто 60 FPS' : 'Фикс.', tone: store.autoAdjustGraphics ? 'ok' : 'default', detail: `Частицы ${cfg.value.particleDensity}%` },
-]);
+const summaryItems = computed<SummaryStripItem[]>(() => {
+  const rt = store.adaptiveRuntimeState;
+  const effScale = rt.capabilitiesReady ? rt.effectiveRenderScale : cfg.value.renderScale;
+  const effMsaa = rt.capabilitiesReady ? rt.effectiveMsaaSamples : cfg.value.msaaSamples;
+  const effFxaa = rt.capabilitiesReady ? rt.effectiveFxaaEnabled : cfg.value.fxaaEnabled;
+  const aaVal =
+    effMsaa > 0 && effFxaa
+      ? `MSAA ${effMsaa}x + FXAA`
+      : effMsaa > 0
+        ? `MSAA ${effMsaa}x`
+        : effFxaa
+          ? 'FXAA'
+          : 'Выкл';
+  return [
+    { label: 'Профиль рендера', value: activeMeta.value.code, tone: 'accent', detail: `Масштаб ${Math.round(effScale * 100)}% · Tex ${cfg.value.textureResolution}` },
+    { label: 'Сглаживание', value: aaVal, tone: effMsaa > 0 || effFxaa ? 'accent' : 'off', detail: rt.capabilitiesReady ? `Запрошено: ${cfg.value.msaaSamples}x` : 'Определение GPU…' },
+    { label: 'Освещение и AO', value: cfg.value.aoMode === 'gtao' ? 'GTAO' : cfg.value.aoMode === 'light' ? 'Light AO' : 'AO Выкл', tone: cfg.value.aoMode !== 'off' ? 'default' : 'off', detail: `Тени: ${cfg.value.shadowQuality} · ${cfg.value.colorBufferPrecision === 'halfFloat' ? 'HDR' : '8-bit'}` },
+    { label: 'Адаптивность', value: store.autoAdjustGraphics ? (rt.degradationStep > 0 ? `Ступень ${rt.degradationStep}/4` : 'Авто 60 FPS') : 'Фикс.', tone: store.autoAdjustGraphics ? 'ok' : 'default', detail: `Частицы ${cfg.value.particleDensity}%` },
+  ];
+});
+
+const msaaRowDescription = computed(() => {
+  const rt = store.adaptiveRuntimeState;
+  if (!rt.capabilitiesReady) {
+    return 'Определение возможностей GPU… Аппаратные ступени MSAA (2x–16x) станут доступны после инициализации WebGL2.';
+  }
+  const maxTier = rt.maxMsaaSamples ?? 0;
+  return `Мультисэмплинг цвета и глубины во фреймбуфере EffectComposer (поддержка активного формата GPU: до ${maxTier}x, эффективно: ${rt.effectiveMsaaSamples}x).`;
+});
+
+function isMsaaTierSelectable(tier: 0 | 2 | 4 | 8 | 16): boolean {
+  if (tier === 0) return true;
+  const rt = store.adaptiveRuntimeState;
+  if (!rt.capabilitiesReady || !Array.isArray(rt.supportedMsaaTiers)) return false;
+  return rt.supportedMsaaTiers.includes(tier);
+}
+
+function msaaTierTitle(tier: 0 | 2 | 4 | 8 | 16): string {
+  if (tier === 0) return 'Отключить аппаратный MSAA';
+  const rt = store.adaptiveRuntimeState;
+  if (!rt.capabilitiesReady) return 'Определение возможностей GPU…';
+  if (!isMsaaTierSelectable(tier)) return `MSAA ${tier}x не поддерживается текущим форматом буфера GPU`;
+  return `MSAA ${tier}x`;
+}
 
 const btnClass = (active: boolean) =>
   active
     ? 'bg-[var(--arc-selected)] text-[var(--accent)] border border-[rgba(var(--accent-rgb),0.4)] font-semibold'
     : 'text-[var(--arc-text-muted)] hover:text-[var(--arc-text-primary)] border border-transparent';
 
-const msaaOptions = [{ value: 0 as const, label: 'Выкл' }, { value: 2 as const, label: '2x' }, { value: 4 as const, label: '4x' }];
+const msaaOptions = [
+  { value: 0 as const, label: 'Выкл' },
+  { value: 2 as const, label: '2x' },
+  { value: 4 as const, label: '4x' },
+  { value: 8 as const, label: '8x' },
+  { value: 16 as const, label: '16x' },
+];
 const dprOptions = [{ value: 1.0 as const, label: '1.0x' }, { value: 1.15 as const, label: '1.15x' }, { value: 1.25 as const, label: '1.25x' }, { value: 'auto' as const, label: 'Авто' }];
 const renderScaleOptions = [0.75, 0.85, 0.95, 1.0, 1.15, 1.25] as const;
 const texResOptions = [256, 512, 1024, 2048] as const;

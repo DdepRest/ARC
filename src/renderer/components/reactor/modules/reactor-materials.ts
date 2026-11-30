@@ -107,7 +107,7 @@ export function createReactorMaterials(
 
   // 3. DARK GUNMETAL — Controlled dark-steel satin framing, arches, diagonal rails & structural brackets.
   const ringFrameMat = new THREE.MeshStandardMaterial({
-    color: 0x4c5666, metalness: 0.91, roughness: 0.360, emissive: 0x000000, emissiveIntensity: 0.0,
+    color: 0x566275, metalness: 0.91, roughness: 0.360, emissive: 0x000000, emissiveIntensity: 0.0,
     normalScale: new THREE.Vector2(0.34, 0.34), envMapIntensity: BASE_ENV_MAP_INTENSITY.ringFrameMat,
   });
 
@@ -136,7 +136,7 @@ export function createReactorMaterials(
 
   // Tempered dark shroud for outer substation housings (distinct step between obsidian cradle & gunmetal saddle).
   const heatTintedMetal = new THREE.MeshStandardMaterial({
-    color: 0x3a4252, metalness: 0.89, roughness: 0.410, emissive: 0x000000,
+    color: 0x434d60, metalness: 0.89, roughness: 0.410, emissive: 0x000000,
     normalScale: new THREE.Vector2(0.32, 0.32), envMapIntensity: BASE_ENV_MAP_INTENSITY.heatTintedMetal,
   });
 
@@ -258,9 +258,9 @@ export function createReactorMaterials(
 
   const arcCenterLogoMat = new THREE.MeshBasicMaterial({
     map: arcCenterLogoMap,
-    color: 0xe2e7f0,
+    color: 0xb8c0cc,
     transparent: true,
-    opacity: 0.95,
+    opacity: 0.84,
     blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
     depthWrite: false,

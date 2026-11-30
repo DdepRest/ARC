@@ -193,6 +193,14 @@ export const useSettingsStore = defineStore('settings', () => {
   const adaptiveRuntimeState = ref<{
     degradationStep: number;
     effectiveRenderScale: number;
+    effectiveMsaaSamples: number;
+    effectiveFxaaEnabled: boolean;
+    capabilitiesReady: boolean;
+    maxMsaaSamples: number | null;
+    supportedMsaaTiers: number[] | null;
+    maxAnisotropy: number | null;
+    maxTextureSize: number | null;
+    supportsHalfFloatColorBuffer: boolean | null;
     gpuFrameTimeMs: number | null;
     gpuTimerSupported: boolean;
     gpuName: string;
@@ -201,6 +209,14 @@ export const useSettingsStore = defineStore('settings', () => {
   }>({
     degradationStep: 0,
     effectiveRenderScale: initialGfx.config.renderScale,
+    effectiveMsaaSamples: initialGfx.config.msaaSamples,
+    effectiveFxaaEnabled: initialGfx.config.fxaaEnabled,
+    capabilitiesReady: false,
+    maxMsaaSamples: null,
+    supportedMsaaTiers: null,
+    maxAnisotropy: null,
+    maxTextureSize: null,
+    supportsHalfFloatColorBuffer: null,
     gpuFrameTimeMs: null,
     gpuTimerSupported: false,
     gpuName: 'Определение GPU...',
@@ -558,7 +574,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
   watch(graphicsQuality, (newVal, oldVal) => {
     if (newVal !== oldVal) {
-      if (!isSyncingGraphics) {
+      if (!isSyncingGraphics && newVal !== presetToLegacyQuality(graphicsPreset.value, graphicsConfig.value)) {
         const mappedPreset: GraphicsPreset = legacyQualityToPreset(newVal);
         applyGraphicsPreset(mappedPreset);
       }

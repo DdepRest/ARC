@@ -128,17 +128,37 @@ export function evaluatePoissonDenoiseWeight(params: PoissonDenoiseWeightInput):
   return lumaSimilarity * depthSimilarity * normalSimilarity;
 }
 
+/**
+ * Maps UI bloomRadius (0.20..0.80) into Three.js UnrealBloomPass radius (0.12..0.28).
+ */
 export function mapBloomRadius(uiRadius: number): number {
   const clamped = Math.max(0.2, Math.min(0.8, uiRadius));
-  return 0.10 + ((clamped - 0.2) / 0.6) * 0.10;
+  return 0.12 + ((clamped - 0.2) / 0.6) * 0.16;
 }
 
 /**
- * Avoids stacking post-tonemap FXAA blur on top of hardware 4x MSAA, while preserving
- * FXAA whenever resolved MSAA is < 4x (including Eco MSAA 0 and fallback WebGL GPUs).
+ * Maps UI bloomThreshold (0.35..0.85) directly into Three.js UnrealBloomPass threshold
+ * without hidden 0.68 floors.
  */
-export function resolveEffectiveFxaa(fxaaEnabled: boolean, resolvedMsaaSamples: number): boolean {
-  return Boolean(fxaaEnabled) && resolvedMsaaSamples < 4;
+export function mapBloomThreshold(uiThreshold: number): number {
+  return Math.max(0.35, Math.min(0.85, uiThreshold));
+}
+
+/**
+ * Maps UI bloomStrength percentage (50..150%) into base UnrealBloomPass strength (0.12..0.36).
+ */
+export function mapBaseBloomStrength(uiStrengthPct: number): number {
+  const clamped = Math.max(50, Math.min(150, uiStrengthPct));
+  return (clamped / 100) * 0.24;
+}
+
+/**
+ * Respects the effective fxaaEnabled setting across all MSAA tiers (0, 2, 4, 8, 16).
+ * Default presets prevent unwanted double-blur by setting fxaaEnabled: false on MSAA >= 2x profiles,
+ * while explicit user overrides in Advanced Settings are always honored.
+ */
+export function resolveEffectiveFxaa(fxaaEnabled: boolean, _resolvedMsaaSamples = 0): boolean {
+  return Boolean(fxaaEnabled);
 }
 
 const INTEGRATED_GPU_PATTERN = /intel|uhd|iris|hd graphics|vega\s*\d|radeon\s*\(tm\)\s*graphics|adreno|mali/i;

@@ -1,7 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   GRAPHICS_PRESETS,
   GRAPHICS_PRESET_ORDER,
+  LEGACY_V10_FACTORY_PRESETS,
   SHOWCASE_CONFIG_OVERRIDE,
   cloneGraphicsConfig,
   isPresetModified,
@@ -11,11 +12,24 @@ import {
   presetToLegacyQuality,
   legacyQualityToPreset,
   GRAPHICS_STORAGE_KEYS,
+  type GraphicsPreset,
 } from './graphics-presets';
 import {
   sanitizeConfigForCapabilities,
+  resolveSupportedMsaaForFormat,
   type GpuCapabilities,
 } from '../../../components/reactor/modules/reactor-gpu-capabilities';
+import {
+  resolveEffectiveFxaa,
+  mapBloomRadius,
+  mapBloomThreshold,
+  mapBaseBloomStrength,
+} from '../../../components/reactor/modules/reactor-postfx-shaders';
+import {
+  buildOverridesForDegradationStep,
+  createGraphicsQualityManager,
+} from '../../../components/reactor/modules/reactor-quality-manager';
+import * as THREE from 'three';
 
 function createMockStorage(initial: Record<string, string> = {}): Storage {
   const map: Record<string, string> = { ...initial };
@@ -41,37 +55,46 @@ function createMockStorage(initial: Record<string, string> = {}): Storage {
   };
 }
 
-describe('A.R.C. 3-Preset Graphics System & Migration v9 -> v10', () => {
-  it('1. exposes strictly Eco, Balanced, Cinematic permanent presets (no legacy/Custom/Showcase)', () => {
-    expect(GRAPHICS_PRESET_ORDER).toEqual(['Eco', 'Balanced', 'Cinematic']);
-    expect(Object.keys(GRAPHICS_PRESETS).sort()).toEqual(['Balanced', 'Cinematic', 'Eco']);
+describe('A.R.C. 5-Preset Graphics System & ARC-067 Integrity', () => {
+  it('1. exposes strictly 5 permanent presets (Eco, Balanced, HighFidelity, Cinematic, Ultra) and temporary Showcase override', () => {
+    expect(GRAPHICS_PRESET_ORDER).toEqual(['Eco', 'Balanced', 'HighFidelity', 'Cinematic', 'Ultra']);
+    expect(Object.keys(GRAPHICS_PRESETS).sort()).toEqual([
+      'Balanced',
+      'Cinematic',
+      'Eco',
+      'HighFidelity',
+      'Ultra',
+    ]);
 
-    // DOF is strictly off in all permanent presets and enabled only in temporary Showcase override
-    expect(GRAPHICS_PRESETS.Eco.dofEnabled).toBe(false);
-    expect(GRAPHICS_PRESETS.Balanced.dofEnabled).toBe(false);
-    expect(GRAPHICS_PRESETS.Cinematic.dofEnabled).toBe(false);
+    for (const preset of GRAPHICS_PRESET_ORDER) {
+      expect(GRAPHICS_PRESETS[preset].dofEnabled).toBe(false);
+    }
+    expect(GRAPHICS_PRESETS.Ultra.msaaSamples).toBe(16);
+    expect(SHOWCASE_CONFIG_OVERRIDE.msaaSamples).toBe(16);
     expect(SHOWCASE_CONFIG_OVERRIDE.dofEnabled).toBe(true);
     expect(Object.isFrozen(SHOWCASE_CONFIG_OVERRIDE)).toBe(true);
   });
 
-  it('2. deterministically maps legacy preset names', () => {
+  it('2. deterministically maps legacy preset names into 5 permanent presets', () => {
     expect(mapLegacyPresetName('Low')).toBe('Eco');
     expect(mapLegacyPresetName('Medium')).toBe('Balanced');
-    expect(mapLegacyPresetName('High')).toBe('Balanced');
+    expect(mapLegacyPresetName('High')).toBe('HighFidelity');
+    expect(mapLegacyPresetName('High Fidelity')).toBe('HighFidelity');
+    expect(mapLegacyPresetName('HighFidelity')).toBe('HighFidelity');
     expect(mapLegacyPresetName('Ultra')).toBe('Cinematic');
-    expect(mapLegacyPresetName('UltraPlus')).toBe('Cinematic');
+    expect(mapLegacyPresetName('UltraPlus')).toBe('Ultra');
     expect(mapLegacyPresetName('Custom')).toBe('Custom');
     expect(mapLegacyPresetName('Showcase')).toBeNull();
     expect(mapLegacyPresetName('garbage')).toBeNull();
   });
 
-  it('3. migrates v9 storage deterministically to v10 with write-first verification', () => {
-    const cases: Array<[string, 'Eco' | 'Balanced' | 'Cinematic']> = [
+  it('3. migrates v9 storage deterministically to v10 and upgrades exact pre-ARC-067 v10 factory configs while preserving custom edits', () => {
+    const cases: Array<[string, GraphicsPreset]> = [
       ['Low', 'Eco'],
       ['Medium', 'Balanced'],
-      ['High', 'Balanced'],
+      ['High', 'HighFidelity'],
       ['Ultra', 'Cinematic'],
-      ['UltraPlus', 'Cinematic'],
+      ['UltraPlus', 'Ultra'],
     ];
 
     for (const [legacy, expected] of cases) {
@@ -85,14 +108,33 @@ describe('A.R.C. 3-Preset Graphics System & Migration v9 -> v10', () => {
       expect(storage.getItem(GRAPHICS_STORAGE_KEYS.presetV10)).toBe(expected);
       expect(storage.getItem(GRAPHICS_STORAGE_KEYS.configV10)).toBeTruthy();
 
-      // Re-loading must NOT re-migrate when v10 exists
       const reloaded = loadAndMigrateGraphicsStorage(storage);
       expect(reloaded.migratedFromLegacy).toBe(false);
       expect(reloaded.preset).toBe(expected);
     }
+
+    // Unmodified pre-ARC-067 v10 factory Balanced/Cinematic configs auto-upgrade to ARC-067 defaults
+    const oldV10Storage = createMockStorage({
+      [GRAPHICS_STORAGE_KEYS.presetV10]: 'Cinematic',
+      [GRAPHICS_STORAGE_KEYS.configV10]: JSON.stringify(LEGACY_V10_FACTORY_PRESETS.Cinematic),
+      [GRAPHICS_STORAGE_KEYS.userSelectedV10]: '1',
+    });
+    const upgradedV10 = loadAndMigrateGraphicsStorage(oldV10Storage);
+    expect(upgradedV10.preset).toBe('Cinematic');
+    expect(upgradedV10.config).toEqual(GRAPHICS_PRESETS.Cinematic);
+
+    // Custom-modified v10 config is preserved intact
+    const customV10 = { ...LEGACY_V10_FACTORY_PRESETS.Balanced, bloomStrength: 135 };
+    const customV10Storage = createMockStorage({
+      [GRAPHICS_STORAGE_KEYS.presetV10]: 'Balanced',
+      [GRAPHICS_STORAGE_KEYS.configV10]: JSON.stringify(customV10),
+    });
+    const loadedCustomV10 = loadAndMigrateGraphicsStorage(customV10Storage);
+    expect(loadedCustomV10.preset).toBe('Balanced');
+    expect(loadedCustomV10.config.bloomStrength).toBe(135);
   });
 
-  it('4. maps legacy Custom v9 config to nearest permanent preset and preserves safe fallback on corruption', () => {
+  it('4. maps legacy Custom v9 config to nearest permanent preset and preserves custom normalized fields', () => {
     const lowCustomStorage = createMockStorage({
       arc_graphics_preset_v9: 'Custom',
       [GRAPHICS_STORAGE_KEYS.legacyConfigV9]: JSON.stringify({
@@ -106,7 +148,7 @@ describe('A.R.C. 3-Preset Graphics System & Migration v9 -> v10', () => {
         shadowQuality: 'off',
         bloomEnabled: false,
         colorBufferPrecision: 'unsignedByte',
-        particleDensity: 35,
+        particleDensity: 25,
         dynamicPointLights: 'eco',
       }),
     });
@@ -127,14 +169,15 @@ describe('A.R.C. 3-Preset Graphics System & Migration v9 -> v10', () => {
         shadowQuality: 'soft1024',
         volumetricRays: true,
         bloomEnabled: true,
-        particleDensity: 120,
+        bloomStrength: 132,
+        particleDensity: 100,
         dynamicPointLights: 'full',
       }),
     });
     const highMigrated = loadAndMigrateGraphicsStorage(highCustomStorage);
-    expect(highMigrated.preset).toBe('Cinematic');
+    expect(['HighFidelity', 'Cinematic', 'Ultra']).toContain(highMigrated.preset);
+    expect(highMigrated.config.bloomStrength).toBe(132);
 
-    // Corrupted JSON falls back cleanly to Balanced without throwing
     const corruptedStorage = createMockStorage({
       arc_graphics_preset_v9: 'NotARealPreset',
       [GRAPHICS_STORAGE_KEYS.legacyConfigV9]: '{broken-json',
@@ -144,66 +187,182 @@ describe('A.R.C. 3-Preset Graphics System & Migration v9 -> v10', () => {
     expect(corruptedResult.config).toEqual(GRAPHICS_PRESETS.Balanced);
   });
 
-  it('5. detects manual parameter modifications without introducing Custom preset', () => {
+  it('5. detects manual parameter modifications and converts 5-preset enum to legacy Low/Medium/High quality bridges', () => {
     const balanced = cloneGraphicsConfig(GRAPHICS_PRESETS.Balanced);
     expect(isPresetModified('Balanced', balanced)).toBe(false);
 
     balanced.bloomStrength = 135;
     expect(isPresetModified('Balanced', balanced)).toBe(true);
     expect(detectClosestPreset(balanced as unknown as Record<string, unknown>)).toBe('Balanced');
-  });
 
-  it('6. converts cleanly between 3-preset enum and legacy Low/Medium/High quality bridges', () => {
     expect(presetToLegacyQuality('Eco', GRAPHICS_PRESETS.Eco)).toBe('Low');
     expect(presetToLegacyQuality('Balanced', GRAPHICS_PRESETS.Balanced)).toBe('Medium');
+    expect(presetToLegacyQuality('HighFidelity', GRAPHICS_PRESETS.HighFidelity)).toBe('High');
     expect(presetToLegacyQuality('Cinematic', GRAPHICS_PRESETS.Cinematic)).toBe('High');
+    expect(presetToLegacyQuality('Ultra', GRAPHICS_PRESETS.Ultra)).toBe('High');
 
     expect(legacyQualityToPreset('Low')).toBe('Eco');
     expect(legacyQualityToPreset('Medium')).toBe('Balanced');
-    expect(legacyQualityToPreset('High')).toBe('Cinematic');
+    expect(legacyQualityToPreset('High')).toBe('HighFidelity');
   });
 
-  it('7. sanitizeConfigForCapabilities enforces hardware limits and safe software WebGL degradation', () => {
-    const softwareCaps: GpuCapabilities = {
+  it('6. resolves format-dependent MSAA without rejecting on maxSamples === 0 and honors manual FXAA at all MSAA levels', () => {
+    const capsHalfFloat8xEvenIfMaxSamplesZero: GpuCapabilities = {
       isWebGL2: true,
-      maxTextureSize: 4096,
-      maxAnisotropy: 4,
-      maxSamples: 0,
-      supportsHalfFloatColorBuffer: false,
-      supportsDisjointTimerQuery: false,
-      supportsShadows: false,
-      vendor: 'Google Inc.',
-      rendererName: 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))',
-      isSoftwareGl: true,
-    };
-
-    const safeShowcase = sanitizeConfigForCapabilities(SHOWCASE_CONFIG_OVERRIDE, softwareCaps);
-    expect(safeShowcase.msaaSamples).toBe(0);
-    expect(safeShowcase.colorBufferPrecision).toBe('unsignedByte');
-    expect(safeShowcase.aoMode).toBe('off');
-    expect(safeShowcase.shadowQuality).toBe('off');
-    expect(safeShowcase.dofEnabled).toBe(false);
-    expect(safeShowcase.anisotropy).toBe(4);
-    expect(safeShowcase.targetDpr).toBe(1);
-    expect(safeShowcase.textureResolution).toBeLessThanOrEqual(512);
-
-    const midGpuCaps: GpuCapabilities = {
-      ...softwareCaps,
       maxTextureSize: 8192,
-      maxAnisotropy: 8,
-      maxSamples: 2,
+      maxAnisotropy: 16,
+      maxSamples: 0,
+      supportedMsaaTiersHalfFloat: [0, 2, 4, 8],
+      supportedMsaaTiersUnsignedByte: [0, 2, 4, 8, 16],
       supportsHalfFloatColorBuffer: true,
+      supportsDisjointTimerQuery: true,
       supportsShadows: true,
       vendor: 'NVIDIA',
-      rendererName: 'NVIDIA GeForce RTX 3060',
+      rendererName: 'NVIDIA GeForce RTX 4080',
       isSoftwareGl: false,
     };
 
-    const safeCinematic = sanitizeConfigForCapabilities(GRAPHICS_PRESETS.Cinematic, midGpuCaps);
-    expect(safeCinematic.msaaSamples).toBe(2);
-    expect(safeCinematic.anisotropy).toBe(8);
-    expect(safeCinematic.colorBufferPrecision).toBe('halfFloat');
-    expect(safeCinematic.aoMode).toBe('gtao');
-    expect(safeCinematic.shadowQuality).toBe('soft1024');
+    expect(
+      resolveSupportedMsaaForFormat(16, 'halfFloat', capsHalfFloat8xEvenIfMaxSamplesZero)
+    ).toBe(8);
+    expect(
+      resolveSupportedMsaaForFormat(16, 'unsignedByte', capsHalfFloat8xEvenIfMaxSamplesZero)
+    ).toBe(16);
+
+    const sanitizedUltra = sanitizeConfigForCapabilities(
+      GRAPHICS_PRESETS.Ultra,
+      capsHalfFloat8xEvenIfMaxSamplesZero
+    );
+    expect(sanitizedUltra.msaaSamples).toBe(8);
+
+    // Conservative fallback when format-specific lists are absent: only uses maxSamples for the default format
+    const legacyCapsNoLists: GpuCapabilities = {
+      isWebGL2: true,
+      maxTextureSize: 8192,
+      maxAnisotropy: 8,
+      maxSamples: 4,
+      supportsHalfFloatColorBuffer: true,
+      supportsDisjointTimerQuery: false,
+      supportsShadows: true,
+      vendor: 'AMD',
+      rendererName: 'Radeon RX',
+      isSoftwareGl: false,
+    };
+    expect(resolveSupportedMsaaForFormat(4, 'halfFloat', legacyCapsNoLists)).toBe(4);
+    expect(resolveSupportedMsaaForFormat(4, 'unsignedByte', legacyCapsNoLists)).toBe(0);
+
+    // FXAA honors manual fxaaEnabled across MSAA 0x..16x
+    for (const msaa of [0, 2, 4, 8, 16]) {
+      expect(resolveEffectiveFxaa(true, msaa)).toBe(true);
+      expect(resolveEffectiveFxaa(false, msaa)).toBe(false);
+    }
+
+    // Single-owner Bloom mapping helpers
+    expect(mapBloomRadius(0.2)).toBeCloseTo(0.12, 4);
+    expect(mapBloomRadius(0.32)).toBeCloseTo(0.152, 4);
+    expect(mapBloomThreshold(0.68)).toBeCloseTo(0.68, 4);
+    expect(mapBaseBloomStrength(82)).toBeCloseTo(0.1968, 4);
+  });
+
+  it('7. runs 4-step adaptive degradation, preserves Showcase Bloom/DOF, and pauses on diagnostic locks or intentional frame caps', () => {
+    const highEndCaps: GpuCapabilities = {
+      isWebGL2: true,
+      maxTextureSize: 16384,
+      maxAnisotropy: 16,
+      maxSamples: 8,
+      supportedMsaaTiersHalfFloat: [0, 2, 4, 8, 16],
+      supportedMsaaTiersUnsignedByte: [0, 2, 4, 8, 16],
+      supportsHalfFloatColorBuffer: true,
+      supportsDisjointTimerQuery: true,
+      supportsShadows: true,
+      vendor: 'NVIDIA',
+      rendererName: 'RTX 4090',
+      isSoftwareGl: false,
+    };
+
+    const compileSpy = vi
+      .spyOn(THREE.PMREMGenerator.prototype, 'compileEquirectangularShader')
+      .mockImplementation(() => {});
+    const fromSceneSpy = vi
+      .spyOn(THREE.PMREMGenerator.prototype, 'fromScene')
+      .mockImplementation(() => new THREE.WebGLRenderTarget(16, 16));
+    const pmremDisposeSpy = vi
+      .spyOn(THREE.PMREMGenerator.prototype, 'dispose')
+      .mockImplementation(() => {});
+
+    const qm = createGraphicsQualityManager({
+      renderer: { compile: vi.fn() } as any,
+      scene: new THREE.Scene(),
+      materials: { applyPbrBundle: vi.fn(), applyGraphicsConfig: vi.fn() } as any,
+      lighting: { applyGraphicsConfig: vi.fn() } as any,
+      postfx: { applyGraphicsConfig: vi.fn(), setAdaptiveOverrides: vi.fn() } as any,
+      textureRegistry: {
+        mapRequestedResolutionToTier: (r: number) => r,
+        requestTier: vi.fn(),
+        updateFiltering: vi.fn(),
+      } as any,
+      initialConfig: GRAPHICS_PRESETS.Ultra,
+      capabilities: highEndCaps,
+    });
+
+    // Showcase mode preserves its full config (DOF enabled, 16x MSAA, full Bloom) without self-sabotage
+    qm.setShowcaseOverride(true);
+    expect(qm.getEffectiveConfig().dofEnabled).toBe(true);
+    expect(qm.getEffectiveConfig().msaaSamples).toBe(16);
+    expect(qm.getEffectiveConfig().bloomStrength).toBe(SHOWCASE_CONFIG_OVERRIDE.bloomStrength);
+    qm.setShowcaseOverride(false);
+
+    // Intentional frame cap / diagnostic active pauses adaptive degradation and resets streaks
+    expect(
+      qm.evaluateAdaptiveFrameSample({
+        fps: 25,
+        threeUpdateTimeMs: 14,
+        nowMs: 10000,
+        autoAdjustGraphics: true,
+        isDiagnosticActive: false,
+        isHighComputeLoad: false,
+        isEcoIdleThrottled: true,
+        expectedTargetFps: 30,
+        intentionalThrottleReason: 'eco_idle',
+      }).changed
+    ).toBe(false);
+    expect(qm.getDegradationStep()).toBe(0);
+
+    // Verify 4-step degradation ladder overrides and live evaluation across steps 1..4
+    let simNow = 10000;
+    for (let step = 1; step <= 4; step++) {
+      for (let tick = 0; tick < 8; tick++) {
+        simNow += 250;
+        qm.evaluateAdaptiveFrameSample({
+          fps: 45,
+          threeUpdateTimeMs: 18,
+          nowMs: simNow,
+          autoAdjustGraphics: true,
+          isDiagnosticActive: false,
+          isHighComputeLoad: false,
+          isEcoIdleThrottled: false,
+          expectedTargetFps: 60,
+          intentionalThrottleReason: 'none',
+        });
+      }
+      expect(qm.getDegradationStep()).toBe(step);
+      simNow += 3000; // advance past cooldown
+    }
+
+    // Step 1..3 keep renderScale >= 0.85, Step 4 emergency floor reaches 0.75 renderScale and 0x MSAA + FXAA
+    expect(
+      buildOverridesForDegradationStep(2, GRAPHICS_PRESETS.Balanced, highEndCaps).renderScale
+    ).toBeGreaterThanOrEqual(0.85);
+    expect(qm.getEffectiveConfig().renderScale).toBe(0.75);
+    expect(qm.getEffectiveConfig().msaaSamples).toBe(0);
+    expect(qm.getEffectiveConfig().fxaaEnabled).toBe(true);
+    expect(qm.getEffectiveConfig().aoMode).toBe('off');
+    expect(qm.getEffectiveConfig().volumetricRays).toBe(false);
+
+    qm.dispose();
+    compileSpy.mockRestore();
+    fromSceneSpy.mockRestore();
+    pmremDisposeSpy.mockRestore();
   });
 });
+

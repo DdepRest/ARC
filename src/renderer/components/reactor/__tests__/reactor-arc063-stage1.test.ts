@@ -99,25 +99,25 @@ describe("ARC-063 Stage 1 — Neutral Studio Illumination, Neutral Rim Light & T
 
     lighting.applyGraphicsConfig(GRAPHICS_PRESETS.Eco, mockRenderer, null);
     expect(lighting.neutralRimLight.visible).toBe(true);
-    expect(lighting.neutralRimLight.intensity).toBe(0.55);
-    expect(lighting.keyLight.intensity).toBe(1.78);
-    expect(lighting.fillLight.intensity).toBe(0.58);
-    expect(lighting.topSpot.intensity).toBe(0.52);
-    expect(lighting.hemiLight.intensity).toBe(0.32);
+    expect(lighting.neutralRimLight.intensity).toBe(0.60);
+    expect(lighting.keyLight.intensity).toBe(1.86);
+    expect(lighting.fillLight.intensity).toBe(0.63);
+    expect(lighting.topSpot.intensity).toBe(0.56);
+    expect(lighting.hemiLight.intensity).toBe(0.34);
 
     lighting.applyGraphicsConfig(GRAPHICS_PRESETS.Balanced, mockRenderer, null);
     expect(lighting.neutralRimLight.visible).toBe(true);
-    expect(lighting.neutralRimLight.intensity).toBe(0.78);
-    expect(lighting.keyLight.intensity).toBe(2.02);
-    expect(lighting.fillLight.intensity).toBe(0.63); // contact shadow tier
+    expect(lighting.neutralRimLight.intensity).toBe(0.82);
+    expect(lighting.keyLight.intensity).toBe(2.10);
+    expect(lighting.fillLight.intensity).toBe(0.68); // contact shadow tier
 
     lighting.applyGraphicsConfig(GRAPHICS_PRESETS.Cinematic, mockRenderer, null);
     expect(lighting.neutralRimLight.visible).toBe(true);
-    expect(lighting.neutralRimLight.intensity).toBe(0.92);
-    expect(lighting.keyLight.intensity).toBe(2.18);
-    expect(lighting.fillLight.intensity).toBe(0.70);
-    expect(lighting.topSpot.intensity).toBe(0.78);
-    expect(lighting.hemiLight.intensity).toBe(0.38);
+    expect(lighting.neutralRimLight.intensity).toBe(0.94);
+    expect(lighting.keyLight.intensity).toBe(2.24);
+    expect(lighting.fillLight.intensity).toBe(0.75);
+    expect(lighting.topSpot.intensity).toBe(0.82);
+    expect(lighting.hemiLight.intensity).toBe(0.40);
 
     const swCaps: GpuCapabilities = {
       isWebGL2: true,

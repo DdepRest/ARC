@@ -5,7 +5,11 @@ import type { ReactorLighting } from './reactor-lighting';
 import type { ReactorPostFX } from './reactor-postfx';
 import type { ZoneFocusMultipliers } from './reactor-signatures';
 import { exponentialSmooth } from '../reactorMetrics';
-import { mapBloomRadius } from './reactor-postfx-shaders';
+import {
+  mapBaseBloomStrength,
+  mapBloomRadius,
+  mapBloomThreshold,
+} from './reactor-postfx-shaders';
 import {
   updateCoreVolumetricRays,
   type VolumetricRaysUpdateParams,
@@ -234,11 +238,11 @@ export function createReactorEnergyIlluminationController(params: {
     const isFull = lightTier === 'full';
     const lerpAlpha = Math.min(1.0, dt * 12.0 || 0.22);
 
-    const maxCore = isEco ? 1.05 : isFull ? 2.15 : 1.85;
-    const baseCore = isEco ? 0.68 : isFull ? 1.35 : 1.15;
+    const maxCore = isEco ? 1.28 : isFull ? 2.55 : 2.20;
+    const baseCore = isEco ? 0.82 : isFull ? 1.62 : 1.38;
     const targetCore = Math.min(
       maxCore,
-      (baseCore + reservoir * 0.38 + smoothBass * 0.32 + smoothTotal * 0.22 + coreIntensity * 0.18) * stageCenter
+      (baseCore + reservoir * 0.42 + smoothBass * 0.34 + smoothTotal * 0.24 + coreIntensity * 0.20) * stageCenter
     );
     updatePointLight(lighting.coreLight, isGlowActive, activeColor, targetCore, lerpAlpha);
 
@@ -246,20 +250,20 @@ export function createReactorEnergyIlluminationController(params: {
     spillColorWork.copy(activeColor).lerp(warmSpillTint, 0.22);
     const isCineSpill = isFull || gfx?.pmremQuality === 'high';
     const targetSpill = Math.min(
-      isCineSpill ? 2.85 : 2.20,
-      ((isCineSpill ? 1.75 : 1.35) + coreIntensity * 0.35 + reservoir * 0.44 + smoothBass * 0.32 + smoothTotal * 0.24) * stageCenter
+      isCineSpill ? 3.25 : 2.60,
+      ((isCineSpill ? 2.05 : 1.62) + coreIntensity * 0.38 + reservoir * 0.48 + smoothBass * 0.34 + smoothTotal * 0.26) * stageCenter
     );
     updatePointLight(sceneRefs.coreSpillLight, spillEnabled, spillColorWork, targetSpill, lerpAlpha);
 
     const targetChamber = Math.min(
-      isFull ? 1.95 : 1.65,
-      ((isFull ? 1.15 : 0.95) + reservoir * 0.32 + smoothMid * 0.28 + smoothBass * 0.20) * stageTrench
+      isFull ? 2.35 : 1.98,
+      ((isFull ? 1.42 : 1.18) + reservoir * 0.36 + smoothMid * 0.32 + smoothBass * 0.24) * stageTrench
     );
     updatePointLight(lighting.innerChamberLight, isGlowActive && !isEco, activeColor, targetChamber, lerpAlpha);
 
     const targetRim = Math.min(
-      isFull ? 1.05 : 0.92,
-      ((isFull ? 0.58 : 0.52) + smoothBass * 0.30 + reservoir * 0.14) * stageRings
+      isFull ? 1.28 : 1.10,
+      ((isFull ? 0.74 : 0.64) + smoothBass * 0.34 + reservoir * 0.18) * stageRings
     );
     updatePointLight(lighting.rimLight, isGlowActive && !isEco, activeColor, targetRim, lerpAlpha);
 
@@ -271,8 +275,8 @@ export function createReactorEnergyIlluminationController(params: {
       for (let idx = 0; idx < trenchLights.length; idx++) {
         const bandVal = pickBandDriver(idx, smoothBass, smoothMid, smoothTreble) || 0.0;
         const targetTrench = Math.min(
-          isFull ? 1.75 : 1.35,
-          ((isFull ? 0.92 : 0.68) + bandVal * 0.46 + reservoir * 0.28 + smoothTotal * 0.20) *
+          isFull ? 2.15 : 1.65,
+          ((isFull ? 1.16 : 0.86) + bandVal * 0.50 + reservoir * 0.32 + smoothTotal * 0.22) *
             (0.75 + 0.25 * trenchFocus) *
             stageTrench
         );
@@ -284,7 +288,7 @@ export function createReactorEnergyIlluminationController(params: {
     if (trenchRectLights) {
       for (let idx = 0; idx < trenchRectLights.length; idx++) {
         const bandVal = pickBandDriver(idx, smoothBass, smoothMid, smoothTreble) || 0.0;
-        const targetRect = Math.min(2.65, (1.35 + bandVal * 0.75 + reservoir * 0.42 + smoothTotal * 0.28) * stageTrench);
+        const targetRect = Math.min(3.15, (1.68 + bandVal * 0.82 + reservoir * 0.46 + smoothTotal * 0.30) * stageTrench);
         updatePointLight(trenchRectLights[idx], isGlowActive && isFull, activeColor, targetRect, lerpAlpha);
       }
     }
@@ -292,14 +296,14 @@ export function createReactorEnergyIlluminationController(params: {
     const glowFactor = stageOuter * Math.max(0.65, glowIntensity);
     for (let i = 0; i < 3; i++) {
       const targetV = Math.min(
-        isFull ? 1.25 : 0.95,
-        ((isFull ? 0.58 : 0.42) + smoothMid * 0.34 + reservoir * 0.26 + coreIntensity * 0.16) * glowFactor
+        isFull ? 1.50 : 1.15,
+        ((isFull ? 0.74 : 0.54) + smoothMid * 0.38 + reservoir * 0.28 + coreIntensity * 0.18) * glowFactor
       );
       updatePointLight(sceneRefs.vertexLights[i], isGlowActive && showStandardLights, activeColor, targetV, lerpAlpha);
 
       const targetC = Math.min(
-        isFull ? 1.20 : 0.85,
-        ((isFull ? 0.56 : 0.38) + smoothTreble * 0.32 + smoothBass * 0.24 + reservoir * 0.22 + coreIntensity * 0.14) * glowFactor
+        isFull ? 1.45 : 1.05,
+        ((isFull ? 0.70 : 0.48) + smoothTreble * 0.36 + smoothBass * 0.26 + reservoir * 0.24 + coreIntensity * 0.16) * glowFactor
       );
       updatePointLight(sceneRefs.outerClampLights[i], isGlowActive && showStandardLights, activeColor, targetC, lerpAlpha);
     }
@@ -315,35 +319,29 @@ export function createReactorEnergyIlluminationController(params: {
     reusableVolumetricRaysParams.midLevel = smoothMid;
     updateCoreVolumetricRays(sceneRefs.volumetricRaysMesh, reusableVolumetricRaysParams);
 
-    // 5. Coordinated Profile-Aware Localized Bloom Threshold, Radius & Strength (ARC-062)
+    // 5. Single-Owner Bloom Parameter Mapping & Dynamic Strength Modulation (ARC-067)
     if (gfx && typeof gfx.bloomThreshold === 'number') {
-      const minThreshold = isEco
-        ? 0.76
-        : isFull
-          ? Math.max(0.66, 0.70 - reservoir * 0.04)
-          : Math.max(0.70, 0.74 - reservoir * 0.04);
-      postfx.bloomPass.threshold = Math.max(minThreshold, Math.min(0.92, gfx.bloomThreshold));
+      postfx.bloomPass.threshold = mapBloomThreshold(gfx.bloomThreshold);
     }
 
     if (gfx && typeof gfx.bloomRadius === 'number') {
-      const maxProfileRadius = isEco ? 0.14 : isFull ? 0.20 : 0.17;
-      postfx.bloomPass.radius = Math.min(maxProfileRadius, mapBloomRadius(gfx.bloomRadius));
+      postfx.bloomPass.radius = mapBloomRadius(gfx.bloomRadius);
     }
 
-    const userBloomMult = (gfx ? Math.max(50, Math.min(150, gfx.bloomStrength)) : 100) / 100;
-    const baseProfileStrength = isEco ? 0.14 : isFull ? 0.21 : 0.18;
-    const maxProfileStrength = isEco ? 0.23 : isFull ? 0.34 : 0.30;
+    const baseStrength = mapBaseBloomStrength(gfx ? gfx.bloomStrength : 100);
+    const maxStrength = Math.min(0.46, baseStrength * 1.42);
     let targetBloom =
-      (baseProfileStrength + bloomStrengthVisual * 0.06 + reservoir * 0.07 + smoothTotal * 0.05 + manualPulseValue * 0.05) *
+      (baseStrength +
+        (bloomStrengthVisual * 0.04 + reservoir * 0.05 + smoothTotal * 0.04 + manualPulseValue * 0.04) *
+          (baseStrength / 0.24)) *
       (0.96 + (ramPulseMult - 1.0) * 0.08) *
-      masterGlow *
-      userBloomMult;
+      masterGlow;
 
     if (state === 'speaking') targetBloom *= 1.0 + 0.12 * smoothMid + 0.08 * smoothBass;
     else if (state === 'listening') targetBloom *= 1.0 + 0.10 * reservoir + 0.08 * smoothTotal;
     if (coreJitter > 0.2 && !reducedMotion) targetBloom *= 0.94 + Math.sin(elapsedTime * 19.0) * 0.06;
 
-    targetBloom = Math.max(0.0, Math.min(maxProfileStrength, targetBloom));
+    targetBloom = Math.max(0.0, Math.min(maxStrength, targetBloom));
     postfx.bloomPass.strength += (targetBloom - postfx.bloomPass.strength) * lerpAlpha;
   };
 

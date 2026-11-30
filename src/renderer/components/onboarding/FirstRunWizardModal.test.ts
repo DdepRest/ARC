@@ -53,7 +53,7 @@ describe('FirstRunWizard Logic & Recommendations', () => {
     expect(mockStore.onboardingVersion).toBe(1);
   });
 
-  it('2. recommendGraphicsPreset accurately maps 3-preset VRAM thresholds (4096 / 8192)', () => {
+  it('2. recommendGraphicsPreset accurately maps 5-preset VRAM thresholds (4096 / 6144 / 8192 / 12288)', () => {
     expect(recommendGraphicsPreset(null)).toBe('Balanced');
     expect(recommendGraphicsPreset(undefined)).toBe('Balanced');
     expect(recommendGraphicsPreset(Number.NaN)).toBe('Balanced');
@@ -64,10 +64,16 @@ describe('FirstRunWizard Logic & Recommendations', () => {
     expect(recommendGraphicsPreset(4095)).toBe('Eco');
 
     expect(recommendGraphicsPreset(4096)).toBe('Balanced');
-    expect(recommendGraphicsPreset(8191)).toBe('Balanced');
+    expect(recommendGraphicsPreset(6143)).toBe('Balanced');
+
+    expect(recommendGraphicsPreset(6144)).toBe('HighFidelity');
+    expect(recommendGraphicsPreset(8191)).toBe('HighFidelity');
 
     expect(recommendGraphicsPreset(8192)).toBe('Cinematic');
-    expect(recommendGraphicsPreset(12288)).toBe('Cinematic');
+    expect(recommendGraphicsPreset(12287)).toBe('Cinematic');
+
+    expect(recommendGraphicsPreset(12288)).toBe('Ultra');
+    expect(recommendGraphicsPreset(16384)).toBe('Ultra');
   });
 
   it('3. GraphicsStep.vue offers only Eco, Balanced, Cinematic without UltraPlus or overwriting saved choice', () => {

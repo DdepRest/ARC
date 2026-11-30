@@ -33,28 +33,28 @@ export const STUDIO_LIGHT_PRESETS = {
   hemi: {
     skyColor: 0xcbd3e0,
     groundColor: 0x161a24,
-    intensity: { eco: 0.32, standard: 0.36, shadowed: 0.38 },
+    intensity: { eco: 0.34, standard: 0.38, shadowed: 0.40 },
   },
   key: {
     color: 0xf7f5f2,
     position: [-11.5, 13.5, 16.5] as const,
-    intensity: { eco: 1.78, standard: 2.02, shadowed: 2.18 },
+    intensity: { eco: 1.86, standard: 2.10, shadowed: 2.24 },
   },
   fill: {
     color: 0xd2d8e2,
     position: [13.0, -10.5, 14.5] as const,
-    intensity: { eco: 0.58, standard: 0.66, contact: 0.63, shadowed: 0.70 },
+    intensity: { eco: 0.63, standard: 0.71, contact: 0.68, shadowed: 0.75 },
   },
   topSpot: {
     color: 0xe8edf5,
     position: [1.4, 16.5, 10.8] as const,
-    intensity: { eco: 0.52, standard: 0.68, shadowed: 0.78 },
+    intensity: { eco: 0.56, standard: 0.72, shadowed: 0.82 },
   },
   neutralRim: {
     color: 0xdbe3f0,
     position: [11.0, 9.5, -13.5] as const,
     target: [0, 0, 0] as const,
-    intensity: { eco: 0.55, standard: 0.78, shadowed: 0.92 },
+    intensity: { eco: 0.60, standard: 0.82, shadowed: 0.94 },
   },
 } as const;
 
@@ -140,11 +140,11 @@ export function createReactorLighting(
   scene.add(rimLight);
 
   // D. Local Core & Chamber Dynamic Lights (primary plasma core glow + localized red illumination on chamber, channels & glass edges)
-  const coreLight = new THREE.PointLight(initialColorHex, 0.0, 6.4, 1.55);
+  const coreLight = new THREE.PointLight(initialColorHex, 0.0, 7.2, 1.55);
   coreLight.position.z = 0.26;
   coreLight.castShadow = false;
 
-  const innerChamberLight = new THREE.PointLight(initialColorHex, 0.0, 7.2, 1.60);
+  const innerChamberLight = new THREE.PointLight(initialColorHex, 0.0, 8.0, 1.60);
   innerChamberLight.position.z = -0.14;
   innerChamberLight.castShadow = false;
 

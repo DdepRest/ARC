@@ -22,7 +22,7 @@ export interface TtsMetaPayload {
 }
 
 export class TTSService {
-  private voicePresetVersion = 560; // Silero v5.6 version tag for tight broadcast vocal DSP
+  private voicePresetVersion = 561; // Silero v5.6 version tag for tight broadcast vocal DSP v2 (ffmpeg + native scipy)
   private activeProcess: ChildProcess | null = null;
   private isServerKnownReady: boolean = false;
   private activeSpeakId: number = 0;

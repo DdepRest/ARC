@@ -46,6 +46,7 @@ export class KvPrefillService {
   private ollamaAbortController: AbortController | null = null;
   private inFlightPromise: Promise<PrefillTelemetryStats> | null = null;
   private queuedPartialArgs: PrefillPartialArgs | null = null;
+  private ollamaUnavailableUntil = 0;
 
   private stats: PrefillTelemetryStats = {
     utteranceId: null,
@@ -83,6 +84,7 @@ export class KvPrefillService {
 
     const activeProviders = providerManager.getActiveProviders(settings);
     const now = Date.now();
+    const ollamaBlocked = this.ollamaUnavailableUntil > now;
     for (const p of activeProviders) {
       if (providerHealthManager.getHealth(p.id).inCooldownUntil > now || providerHealthManager.isQuarantined(p.id)) {
         continue;
@@ -91,12 +93,13 @@ export class KvPrefillService {
         return { backend: 'builtin', modelName: p.model || sanitizeBuiltinModelName(settings?.builtinLLMModel) };
       }
       if (p.type === 'local' && (p.id.includes('ollama') || p.name.toLowerCase().includes('ollama') || p.endpoint.includes('11434'))) {
+        if (ollamaBlocked) continue;
         return { backend: 'ollama', modelName: p.model, ollamaProvider: p };
       }
       break;
     }
 
-    if (settings?.useLocalLLM && settings?.localLLMModel && settings.localLLMModel !== 'builtin') {
+    if (!ollamaBlocked && settings?.useLocalLLM && settings?.localLLMModel && settings.localLLMModel !== 'builtin') {
       const tempOllama: AiProvider = {
         id: 'temp_local_ollama',
         name: 'Local Ollama',
@@ -292,9 +295,15 @@ export class KvPrefillService {
         lastPrefillLatencyMs: Date.now() - startTime,
         updatedAt: Date.now()
       };
+      this.ollamaUnavailableUntil = 0;
     } catch (err: any) {
       if (!abortController.signal.aborted) {
-        console.debug(`[KV-Prefill] Ollama prefill skipped: ${err?.message || err}`);
+        const msg = String(err?.message || err || '');
+        if (err?.code === 'ECONNREFUSED' || /ECONNREFUSED|connect\s+ECONNREFUSED/i.test(msg)) {
+          this.ollamaUnavailableUntil = Date.now() + 30000;
+          try { providerHealthManager.markFailure(provider.id, false, true); } catch {}
+        }
+        console.debug(`[KV-Prefill] Ollama prefill skipped: ${msg}`);
       }
     } finally {
       if (this.ollamaAbortController === abortController) {

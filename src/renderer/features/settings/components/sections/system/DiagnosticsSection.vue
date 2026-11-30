@@ -4,7 +4,7 @@
       variant="workspace"
       categoryLabel="Система · Подсистема 03"
       title="Диагностика и логи"
-      description="Тестирование 3 профилей графики (Eco → Balanced → Cinematic), пошаговая изоляция узких мест конвейера рендера (CPU/GPU) и журнал событий."
+      description="Тестирование 5 профилей графики (Eco → Balanced → High Fidelity → Cinematic → Ultra), пошаговая изоляция узких мест конвейера рендера (CPU/GPU) и журнал событий."
       :statusLabel="headerStatus.label"
       :statusTone="headerStatus.tone"
       blockCountText="3 функциональные группы"
@@ -24,23 +24,23 @@
       >
         <SettingsBlock
           title="Диагностика рендера: Профили графики и Узлы сцены"
-          subtitle="Автоподбор оптимального профиля (Eco → Balanced → Cinematic) и изоляция 2D-canvas / PointLight / Частиц"
+          subtitle="Автоподбор оптимального профиля (Eco → Balanced → High Fidelity → Cinematic → Ultra) и изоляция 2D-canvas / PointLight / Частиц"
         >
           <SettingsRow
             id="system.diag.render_stage_mode"
             layout="stacked"
             label="Режим тестирования конвейера (window.__arcDiag)"
-            description="«Профили графики» замеряет FPS на Eco → Balanced → Cinematic и выбирает лучший для GPU. «Изоляция узлов 1–4» проверяет вклад 2D-canvas, источников света и 3 слоёв частиц."
-            data-search="диагностика рендера профили графики eco balanced cinematic замеры baseline pointlight частицы fps"
+            description="«Профили графики» замеряет FPS на 5 постоянных профилях (Eco–Ultra) и выбирает лучший для GPU. «Изоляция узлов 1–4» проверяет вклад 2D-canvas, источников света и 3 слоёв частиц."
+            data-search="диагностика рендера профили графики eco balanced highfidelity cinematic ultra замеры baseline pointlight частицы fps"
           >
             <div class="flex flex-wrap items-center justify-between gap-2 w-full">
               <div class="inline-flex flex-wrap gap-1 bg-[var(--arc-input)] p-1 rounded-[12px] border border-[var(--arc-hairline)]">
-                <button type="button" :disabled="isSweepRunning" @click="benchmarkTab = 'presets'" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(benchmarkTab === 'presets')">3 профиля (Eco–Cinematic)</button>
+                <button type="button" :disabled="isSweepRunning" @click="benchmarkTab = 'presets'" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(benchmarkTab === 'presets')">5 профилей (Eco–Ultra)</button>
                 <button type="button" :disabled="isSweepRunning" @click="benchmarkTab = 'subsystems'" class="px-2.5 py-1 rounded-[8px] text-xs font-mono transition cursor-pointer disabled:opacity-50" :class="tabBtnClass(benchmarkTab === 'subsystems')">Узлы 1–4 (2D / Свет)</button>
               </div>
 
               <button v-if="benchmarkTab === 'presets'" type="button" :disabled="isSweepRunning" @click="runPresetBenchmark()" class="px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[rgba(var(--accent-rgb),0.45)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50">
-                {{ isSweepRunning && sweepCurrentPreset ? `Тест: ${sweepCurrentPreset} (${sweepRemainingSec} с)` : 'Тест 3 профилей (12 с)' }}
+                {{ isSweepRunning && sweepCurrentPreset ? `Тест: ${sweepCurrentPreset} (${sweepRemainingSec} с)` : 'Тест 5 профилей (16 с)' }}
               </button>
               <button v-else type="button" :disabled="isSweepRunning" @click="runDiagnosticSweep()" class="px-3.5 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[rgba(var(--accent-rgb),0.45)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50">
                 {{ isSweepRunning && sweepCurrentStage ? `Этап ${sweepCurrentStage}/4 (${sweepRemainingSec} с)` : 'Автопрогон узлов 1–4 (16 с)' }}
@@ -253,6 +253,7 @@ import { ref, computed, onMounted, defineAsyncComponent, type Component } from '
 import { useSettingsStore } from '../../../stores/settings.store';
 import { useSystemStore } from '../../../../../stores/system.store';
 import { usePerformanceTest } from '../../../composables/usePerformanceTest';
+import { GRAPHICS_PRESET_ORDER } from '../../../logic/graphics-presets';
 import { useRenderBottleneckDiag, type DiagnosticStageMode, type BenchmarkedPresetId } from '../../../composables/useRenderBottleneckDiag';
 import SettingsSectionHeader from '../../SettingsSectionHeader.vue';
 import SettingsGroup from '../../primitives/SettingsGroup.vue';
@@ -276,7 +277,7 @@ const {
   sweepProgressPercent, sweepRemainingSec, report, setDiagnosticStage, runDiagnosticSweep, runPresetBenchmark,
 } = useRenderBottleneckDiag();
 
-const presetIds: BenchmarkedPresetId[] = ['Eco', 'Balanced', 'Cinematic'];
+const presetIds: BenchmarkedPresetId[] = [...GRAPHICS_PRESET_ORDER];
 const stageOptions: Array<{ value: DiagnosticStageMode; label: string }> = [
   { value: 'auto', label: 'Авто (Оптимум)' },
   { value: 1, label: '1 · Baseline' },
@@ -333,7 +334,7 @@ const headerStatus = computed(() => {
 const summaryItems = computed<SummaryStripItem[]>(() => [
   { label: 'Нагрузка CPU', value: cpuPercent.value !== null ? `${cpuPercent.value}%` : '—', tone: cpuPercent.value === null ? 'off' : cpuPercent.value < 80 ? 'ok' : 'warn', detail: hasLiveMetrics.value ? 'Вычислительный контур' : 'Ожидание замера' },
   { label: 'Память RAM', value: ramPercent.value !== null ? `${ramPercent.value}%` : '—', tone: ramPercent.value === null ? 'off' : ramPercent.value < 85 ? 'ok' : 'warn', detail: `RSS: ${processRssText.value}` },
-  { label: 'Режим бенчмарка', value: benchmarkTab.value === 'presets' ? '3 профиля' : 'Узлы 1–4', tone: isSweepRunning.value ? 'warn' : 'default', detail: isSweepRunning.value ? 'Идёт замер...' : 'Готов к запуску' },
+  { label: 'Режим бенчмарка', value: benchmarkTab.value === 'presets' ? '5 профилей' : 'Узлы 1–4', tone: isSweepRunning.value ? 'warn' : 'default', detail: isSweepRunning.value ? 'Идёт замер...' : 'Готов к запуску' },
   { label: 'Логирование FPS', value: store.logFpsToConsole ? 'Включено' : 'Отключено', tone: store.logFpsToConsole ? 'accent' : 'off', detail: 'Консоль DevTools' },
 ]);
 

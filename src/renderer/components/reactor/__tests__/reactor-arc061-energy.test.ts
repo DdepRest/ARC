@@ -317,7 +317,7 @@ describe("ARC-061 — Reactor Energy Illumination & Magnetic Particle Flow", () 
       ramPulseMult: 1,
       reducedMotion: false,
     };
-    const runWithPreset = (preset: "Eco" | "Balanced" | "Cinematic") => {
+    const runWithPreset = (preset: "Eco" | "Balanced" | "HighFidelity" | "Cinematic" | "Ultra") => {
       const cfg = GRAPHICS_PRESETS[preset];
       materials.applyGraphicsConfig(cfg);
       energyInput.effectiveConfig = cfg;
@@ -329,27 +329,26 @@ describe("ARC-061 — Reactor Energy Illumination & Magnetic Particle Flow", () 
     expect(lighting.innerChamberLight.visible).toBe(false);
     expect(lighting.trenchRectLights[0].visible).toBe(false);
     expect(volumetricRaysMesh!.visible).toBe(false);
-    expect(postfx.bloomPass.threshold).toBeGreaterThanOrEqual(0.76);
-    expect(postfx.bloomPass.radius).toBeLessThanOrEqual(0.14);
-    expect(postfx.bloomPass.strength).toBeLessThanOrEqual(0.23);
+    expect(postfx.bloomPass.threshold).toBeCloseTo(0.62, 4);
+    expect(postfx.bloomPass.radius).toBeLessThanOrEqual(0.17);
+    expect(postfx.bloomPass.strength).toBeLessThanOrEqual(0.28);
 
     runWithPreset("Balanced");
     expect(lighting.innerChamberLight.visible).toBe(true);
     expect(outerClampLights[0].visible).toBe(true);
     expect(lighting.trenchRectLights[0].visible).toBe(false);
     expect(volumetricRaysMesh!.visible).toBe(false);
-    expect(postfx.bloomPass.threshold).toBeGreaterThanOrEqual(0.70);
-    expect(postfx.bloomPass.radius).toBeLessThanOrEqual(0.17);
-    expect(postfx.bloomPass.strength).toBeLessThanOrEqual(0.30);
+    expect(postfx.bloomPass.threshold).toBeCloseTo(0.56, 4);
+    expect(postfx.bloomPass.radius).toBeLessThanOrEqual(0.19);
+    expect(postfx.bloomPass.strength).toBeLessThanOrEqual(0.35);
 
     runWithPreset("Cinematic");
     expect(lighting.trenchRectLights[0].visible).toBe(true);
     expect(lighting.trenchRectLights[0].intensity).toBeGreaterThan(0.5);
     expect(volumetricRaysMesh!.visible).toBe(true);
-    expect(postfx.bloomPass.threshold).toBeGreaterThanOrEqual(0.66);
-    expect(postfx.bloomPass.threshold).toBeLessThanOrEqual(0.70);
-    expect(postfx.bloomPass.radius).toBeLessThanOrEqual(0.20);
-    expect(postfx.bloomPass.strength).toBeLessThanOrEqual(0.34);
+    expect(postfx.bloomPass.threshold).toBeCloseTo(0.52, 4);
+    expect(postfx.bloomPass.radius).toBeLessThanOrEqual(0.21);
+    expect(postfx.bloomPass.strength).toBeLessThanOrEqual(0.40);
     expect(CORE_PLASMA_SHADER_CONFIG.cacheVersion).toBe("v5");
     expect(plasmaEnergySpy.mock.calls.length).toBeGreaterThan(2);
     expect(plasmaEnergySpy.mock.calls[0][0]).toBe(plasmaEnergySpy.mock.calls[1][0]);

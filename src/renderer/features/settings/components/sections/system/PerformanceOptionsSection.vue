@@ -52,8 +52,8 @@
             id="system.perf.gfx_quality"
             layout="stacked"
             label="Быстрый шаблон графики реактора"
-            description="Глобальный профиль рендеринга (Экономичный, Сбалансированный, Кинематографичный)."
-            data-search="качество графики реактора graphics quality eco balanced cinematic экономичный сбалансированный кинематографичный low medium high ultra"
+            description="Глобальный профиль рендеринга (Экономичный, Сбалансированный, Высокая чёткость, Кинематографичный, Ультра-эталон)."
+            data-search="качество графики реактора graphics quality eco balanced highfidelity cinematic ultra экономичный сбалансированный высокая четкость кинематографичный ультра low medium high"
           >
             <div class="flex flex-wrap items-center justify-between gap-2 w-full">
               <div

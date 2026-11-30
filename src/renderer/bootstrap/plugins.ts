@@ -216,6 +216,8 @@ export function persistencePlugin({ store }: PiniaPluginContext) {
             delete sanitizedPatch.graphicsPreset;
             delete sanitizedPatch.graphicsConfig;
             delete sanitizedPatch.hasUserSelectedGraphicsPreset;
+            delete sanitizedPatch.graphicsQuality;
+            delete sanitizedPatch.renderScale;
           } else if ('graphicsPreset' in sanitizedPatch || 'graphicsConfig' in sanitizedPatch) {
             const rawCfg =
               sanitizedPatch.graphicsConfig && typeof sanitizedPatch.graphicsConfig === 'object'

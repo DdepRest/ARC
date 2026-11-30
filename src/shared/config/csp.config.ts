@@ -8,7 +8,7 @@ export const DEV_CSP = [
   "script-src 'self' 'unsafe-eval' 'unsafe-inline' blob:;",
   "worker-src 'self' blob:;",
   "style-src 'self' 'unsafe-inline';",
-  "img-src 'self' data: blob: https://*.userapi.com https://*.vkuserphoto.net https://*.vk-cdn.net https://*.vk.com https://*.vk.ru https://*.mycdn.me;",
+  "img-src 'self' data: blob: https://*.userapi.com https://*.vkuserphoto.net https://*.vkuserphoto.ru https://*.vk-cdn.net https://*.vk.com https://*.vk.ru https://*.mycdn.me;",
   "connect-src 'self' data: blob: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https://huggingface.co https://*.huggingface.co https://hf.co https://*.hf.co https://hf-mirror.com https://*.hf-mirror.com;",
   "media-src 'self' blob: data: http://127.0.0.1:* http://localhost:* https://*.freecodecamp.org;",
   "font-src 'self' data:;",
@@ -25,7 +25,7 @@ export const PROD_CSP = [
   // 'unsafe-inline' is required for Vue dynamic :style bindings and litegraph canvas CSS
   "style-src 'self' 'unsafe-inline';",
   // Local assets, chat attachments (data/blob), and VK Music album art CDNs
-  "img-src 'self' data: blob: https://*.userapi.com https://*.vkuserphoto.net https://*.vk-cdn.net https://*.vk.com https://*.vk.ru https://*.mycdn.me;",
+  "img-src 'self' data: blob: https://*.userapi.com https://*.vkuserphoto.net https://*.vkuserphoto.ru https://*.vk-cdn.net https://*.vk.com https://*.vk.ru https://*.mycdn.me;",
   // Local Ollama/service probes + HuggingFace/mirror for whisper.worker.ts fallback; broad https:/ws:/wss: removed
   "connect-src 'self' data: blob: http://127.0.0.1:* http://localhost:* https://huggingface.co https://*.huggingface.co https://hf.co https://*.hf.co https://hf-mirror.com https://*.hf-mirror.com;",
   // Local TTS/soundscape audio + CodeRadio relay streams

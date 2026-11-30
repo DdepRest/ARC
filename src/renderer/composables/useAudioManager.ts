@@ -1,14 +1,13 @@
 import { ref } from 'vue';
 import { useUIStore } from '../stores/ui.store';
 import { AudioStreamPlayer } from './audio-stream-player.util';
+import { createWebAudioDspChain, type WebAudioDspChain } from './audio-dsp-chain.util';
 
 class AudioManager {
   private static instance: AudioManager;
-  
   public audioContext: AudioContext | null = null;
   public activationMode = ref<'click' | 'voice'>('click');
   public isUnlocked = ref(false);
-  
   private queue: { base64: string, priority: 'normal' | 'urgent', interrupt: boolean }[] = [];
   private ttsAudioElement: HTMLAudioElement | null = null;
   private ttsMediaSourceNode: MediaElementAudioSourceNode | null = null;
@@ -18,23 +17,18 @@ class AudioManager {
   private streamPlayer = new AudioStreamPlayer();
   private isPlaying = false;
   private analyserNode: AnalyserNode | null = null;
+  private dspChain: WebAudioDspChain | null = null;
   private visualizerWorkletNode: AudioWorkletNode | null = null;
-  
-  // Microphone tracking
   private sttMediaStream: MediaStream | null = null;
   private sttAudioContext: AudioContext | null = null;
   private micAnalyserNode: AnalyserNode | null = null;
   private micFrequencyDataArray: Uint8Array<ArrayBuffer> | null = null;
-
   public currentVolume = ref(0);
-
   private constructor() {}
-
   public static getInstance(): AudioManager {
     if (!AudioManager.instance) AudioManager.instance = new AudioManager();
     return AudioManager.instance;
   }
-
   private releaseActiveAudioUrl() {
     if (this.currentObjectUrl) {
       try { URL.revokeObjectURL(this.currentObjectUrl); } catch (_) {}
@@ -51,6 +45,7 @@ class AudioManager {
     this.analyserNode.fftSize = 256;
     this.analyserNode.smoothingTimeConstant = 0.35;
     this.analyserNode.connect(this.audioContext.destination);
+    this.dspChain = createWebAudioDspChain(this.audioContext, this.analyserNode);
 
     this.ttsAudioElement = new Audio();
     this.ttsAudioElement.preload = 'auto';
@@ -59,7 +54,7 @@ class AudioManager {
 
     try {
       this.ttsMediaSourceNode = this.audioContext.createMediaElementSource(this.ttsAudioElement);
-      this.ttsMediaSourceNode.connect(this.analyserNode);
+      this.ttsMediaSourceNode.connect(this.dspChain.inputNode);
     } catch (e) { console.warn("[AudioManager] Failed to bind persistent MediaElementSource:", e); }
     
     const VISUALIZER_WORKLET_CODE = [
@@ -171,6 +166,7 @@ class AudioManager {
 
   private playAudioElement(dataUri: string) {
     if (this.audioContext?.state === 'suspended') this.audioContext.resume().catch(() => {});
+    this.dspChain?.syncFromSettings();
     if (!this.ttsAudioElement) {
       this.ttsAudioElement = new Audio();
       this.ttsAudioElement.style.display = 'none';
@@ -178,7 +174,7 @@ class AudioManager {
       if (this.audioContext && this.analyserNode && !this.ttsMediaSourceNode) {
         try {
           this.ttsMediaSourceNode = this.audioContext.createMediaElementSource(this.ttsAudioElement);
-          this.ttsMediaSourceNode.connect(this.analyserNode);
+          this.ttsMediaSourceNode.connect(this.dspChain?.inputNode || this.analyserNode);
         } catch (e) { console.warn("[AudioManager] MediaElementSource lazy bind failed:", e); }
       }
     }
@@ -204,8 +200,7 @@ class AudioManager {
         if (uiStore.reactorState === 'speaking') uiStore.setReactorState('idle');
         if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('arc:tts-finish'));
       }
-      audio.onended = null;
-      audio.onerror = null;
+      audio.onended = null; audio.onerror = null;
       audio.removeAttribute('src');
       this.processQueue();
     };
@@ -216,7 +211,6 @@ class AudioManager {
       audio.onended = null; audio.onerror = null;
       this.playAudioFallback(dataUri);
     };
-
     audio.play().catch((err) => {
       if (!this.isPlaying && err?.name === 'AbortError') return;
       console.warn("[AudioManager] HTMLAudioElement play() rejected, invoking fallback:", err);
@@ -227,6 +221,7 @@ class AudioManager {
 
   private async playAudioFallback(dataUri: string) {
     if (!this.audioContext) return;
+    this.dspChain?.syncFromSettings();
     const finishFallback = () => {
       this.releaseActiveAudioUrl();
       this.currentFallbackSource = null;
@@ -260,8 +255,8 @@ class AudioManager {
       console.log(`[TTS] Playing via: fallback-audio (BufferSource)`);
       this.emitTtsStart();
       if (this.visualizerWorkletNode) source.connect(this.visualizerWorkletNode);
-      if (this.analyserNode) source.connect(this.analyserNode);
-      else source.connect(this.audioContext.destination);
+      const targetNode = this.dspChain?.inputNode || this.analyserNode || this.audioContext.destination;
+      source.connect(targetNode);
       source.onended = () => {
         try { source.disconnect(); source.buffer = null; } catch (_) {}
         finishFallback();

@@ -5,6 +5,7 @@ import { memoryManager } from '../memory/memory-manager';
 import { HTTP_TIMEOUT_MS } from '../../config/timeouts';
 import { resolveChatEndpoint } from './endpoint-normalizer';
 import { providerManager } from './providers/provider-manager';
+import { providerHealthManager } from './providers/provider-health';
 import { secretVault } from '../security/secret-vault.service';
 import { restorePunctuation } from '../../../shared/utils/russian-punctuator';
 
@@ -12,6 +13,7 @@ import { sanitizeBuiltinModelName } from './model-name.util';
 
 export { sanitizeBuiltinModelName };
 
+const PREPROCESS_TIMEOUT_MS = Math.min(HTTP_TIMEOUT_MS, 3000);
 
 export async function preprocessText(text: string, settings?: any): Promise<string> {
     if (!settings || typeof settings !== 'object') {
@@ -88,8 +90,14 @@ export async function preprocessText(text: string, settings?: any): Promise<stri
 
     const config = settings ?? {};
     const providers = Array.isArray(config.providers) ? config.providers : (providerManager.getProviders() ?? []);
+    const now = Date.now();
     let activeProviders = providers
-      .filter((p: any) => p.enabled && (p.type !== 'cloud' || p.noAuthHeader || p.hasApiKey || secretVault.resolveProviderApiKey(p.id, p.apiKey).status === 'ok'))
+      .filter((p: any) =>
+        p.enabled &&
+        providerHealthManager.getHealth(p.id).inCooldownUntil <= now &&
+        !providerHealthManager.isQuarantined(p.id) &&
+        (p.type !== 'cloud' || p.noAuthHeader || p.hasApiKey || secretVault.resolveProviderApiKey(p.id, p.apiKey).status === 'ok')
+      )
       .sort((a: any, b: any) => a.priority - b.priority);
 
     if (settings?.forcedOfflineMode) {
@@ -112,13 +120,18 @@ export async function preprocessText(text: string, settings?: any): Promise<stri
 
     if (activeProviders.length === 0) {
       console.log('[AI-Preprocess] No active providers found for preprocessing.');
-      return preCleaned;
+      return restorePunctuation(preCleaned);
     }
 
     const provider = activeProviders[0];
     const isOllama = provider.type === 'local' && 
-      (provider.endpoint.includes('11434') || provider.name.toLowerCase().includes('ollama') || provider.id.includes('ollama'));
-    if (!isOllama && (provider.id === 'free_api_llm' || (provider.endpoint || '').toLowerCase().includes('apifree'))) {
+      ((provider.endpoint || '').includes('11434') || (provider.name || '').toLowerCase().includes('ollama') || (provider.id || '').includes('ollama'));
+    const isFreeApiGateway =
+      provider.id === 'free_api_llm' ||
+      (provider.id || '').toLowerCase().includes('freeapi') ||
+      (provider.name || '').toLowerCase().includes('freeapillm') ||
+      (provider.endpoint || '').toLowerCase().includes('apifree');
+    if (!isOllama && isFreeApiGateway) {
       return restorePunctuation(preCleaned);
     }
 
@@ -141,7 +154,7 @@ export async function preprocessText(text: string, settings?: any): Promise<stri
             temperature: 0.0
           }
         }, {
-          timeout: HTTP_TIMEOUT_MS
+          timeout: PREPROCESS_TIMEOUT_MS
         });
         
         const rawOutput = response.data?.response?.trim() || preCleaned;
@@ -170,7 +183,7 @@ export async function preprocessText(text: string, settings?: any): Promise<stri
           temperature: 0.0
         }, {
           headers,
-          timeout: HTTP_TIMEOUT_MS
+          timeout: PREPROCESS_TIMEOUT_MS
         });
 
         const rawOutput = response.data?.choices?.[0]?.message?.content?.trim() || preCleaned;
@@ -180,20 +193,31 @@ export async function preprocessText(text: string, settings?: any): Promise<stri
       }
     } catch (e: any) {
       console.warn('[AI-Preprocess] Preprocessing failed (falling back to original text):', e.message || e);
-      return preCleaned;
+      return restorePunctuation(preCleaned);
     }
   }
 
 
 export function cleanPreprocessResponse(corrected: string, originalText: string): string {
     if (!corrected) return originalText;
-    
-    let result = corrected.trim();
+    const fallbackOriginal = () => (originalText.endsWith('?') ? originalText : restorePunctuation(originalText));
+
+    // Strip complete <think>...</think> blocks first; reject if truncated mid-thought
+    let result = corrected.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    if (/<think/i.test(result) || /(?:here'?s\s+a\s+thinking\s+process|thinking\s+process\s*:|thought\s+process\s*:|reasoning\s+process\s*:|let'?s\s+(?:think|analyze))/i.test(result)) {
+      console.warn(`[AI-Preprocess] Rejecting Chain-of-Thought leakage in preprocess response: "${corrected}". Reverting to original.`);
+      return fallbackOriginal();
+    }
 
     // Strip introductory prefixes and retain only the first non-empty line before any '\n' explanation
     const introPrefixRegex = /^(?:вот\s+)?(?:исправленный\s+(?:текст|вариант)|исправленная\s+(?:строка|фраза)|исправлено|строка(?:\s+для\s+исправления)?|выход(?:\s+из)?|результат|вход|исправление|corrected(?:\s+text)?|here\s+is\s+the\s+corrected\s+text|clean|output)\s*:\s*/i;
     result = result.replace(introPrefixRegex, '').trim();
-    result = result.split(/\r?\n/)[0].trim();
+    result = (result.split(/\r?\n/).find((line) => line.trim().length > 0) || '').trim();
+
+    if (/[а-яёА-ЯЁ]/.test(originalText) && !/[а-яёА-ЯЁ]/.test(result)) {
+      console.warn(`[AI-Preprocess] Rejecting non-Cyrillic preprocess output for Cyrillic input: "${corrected}". Reverting to original.`);
+      return fallbackOriginal();
+    }
 
     // Catch dictionary definition / rambling / conversational answer hallucinations in Russian or English
     const hallucinationKeywords = [
@@ -211,7 +235,7 @@ export function cleanPreprocessResponse(corrected: string, originalText: string)
 
     if (hasHallucinationPattern || result.length > originalText.length * 1.8 + 20) {
       console.warn(`[AI-Preprocess] Rejecting hallucinated/rambling STT response: "${corrected}". Reverting to original.`);
-      return originalText.endsWith('?') ? originalText : restorePunctuation(originalText);
+      return fallbackOriginal();
     }
     
     // Check if the response contains multiple English grammar/explanation words
@@ -220,7 +244,8 @@ export function cleanPreprocessResponse(corrected: string, originalText: string)
       'correct', 'corrected', 'meaning', 'sentence', 'phrase', 'should', 'would', 'could', 
       'about', 'refers', 'implies', 'instead', 'wants', 'says', 'output', 'translate', 'translation',
       'grammatically', 'grammar', 'context', 'it', 'has', 'have', 'had', 'do', 'does', 'did', 'not',
-      'phonetic', 'error', 'misrecognized', 'actually', 'maybe', 'likely', 'rules', 'according'
+      'phonetic', 'error', 'misrecognized', 'actually', 'maybe', 'likely', 'rules', 'according',
+      'here', 'thinking', 'process', 'thought', 'reasoning', 'step', 'analyze', 'analysis', 'let'
     ];
     
     const words = result.toLowerCase().split(/[^a-zA-Z]+/);
@@ -228,7 +253,7 @@ export function cleanPreprocessResponse(corrected: string, originalText: string)
     
     if (englishExplanationCount >= 2 || (result.length > originalText.length * 2.5 && englishExplanationCount >= 1)) {
       console.warn(`[AI-Preprocess] Detected English explanation/rambling: "${corrected}". Falling back to original text.`);
-      return originalText;
+      return fallbackOriginal();
     }
     
     // Multi-pass prefix and quotes stripping

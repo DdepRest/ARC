@@ -2,7 +2,7 @@
   <div
     class="rounded-[16px] border border-[var(--arc-hairline)] bg-[var(--arc-block)] p-4 sm:p-5 flex flex-col gap-4"
     data-setting-id="system.gfx.preset"
-    data-search="пресеты профиль качества графики eco balanced cinematic showcase экономичный сбалансированный кинематографичный демонстрация"
+    data-search="пресеты профиль качества графики eco balanced highfidelity cinematic ultra showcase экономичный сбалансированный высокая четкость кинематографичный ультра демонстрация"
   >
     <!-- Header Row: Active Profile + Modified Reset + Live Telemetry -->
     <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -13,6 +13,12 @@
           </span>
           <span class="px-2 py-0.5 rounded-[6px] text-xs font-mono uppercase tracking-wider border bg-[var(--arc-input)] text-[var(--arc-text-primary)] border-[var(--arc-hairline)]">
             {{ activeMeta.code }} · {{ activeMeta.titleRu }}
+          </span>
+          <span
+            v-if="store.showcaseActive"
+            class="px-2 py-0.5 rounded-[6px] text-xs font-mono uppercase tracking-wider border bg-[var(--arc-selected)] text-[var(--accent)] border-[rgba(var(--accent-rgb),0.55)]"
+          >
+            SHOWCASE АКТИВЕН ({{ store.showcaseRemainingSec }} с)
           </span>
           <span
             v-if="store.isGraphicsModified"
@@ -42,7 +48,7 @@
           @click="runPresetBenchmark()"
           class="px-3 py-1.5 rounded-[10px] bg-[var(--arc-plane)] border border-[rgba(var(--accent-rgb),0.45)] text-xs font-mono font-semibold text-[var(--accent)] hover:bg-[var(--arc-hover)] transition cursor-pointer disabled:opacity-50"
         >
-          {{ isSweepRunning && sweepCurrentPreset ? `Тест: ${sweepCurrentPreset} (${sweepRemainingSec} с)` : 'Автоподбор 3 профилей (12 с)' }}
+          {{ isSweepRunning && sweepCurrentPreset ? `Тест: ${sweepCurrentPreset} (${sweepRemainingSec} с)` : 'Автоподбор 5 профилей (16 с)' }}
         </button>
 
         <div class="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-[10px] bg-[var(--arc-input)] border border-[var(--arc-hairline)] text-xs font-mono tabular-nums">
@@ -64,35 +70,32 @@
       </div>
     </div>
 
-    <!-- 3 Permanent Graphics Profile Cards -->
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+    <!-- 5 Permanent Graphics Profile Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
       <button
         v-for="presetId in presetOrder"
         :key="presetId"
         type="button"
         @click="handlePresetClick(presetId)"
-        class="flex flex-col justify-between gap-2.5 p-4 rounded-[12px] border text-left transition cursor-pointer"
+        class="flex flex-col justify-between gap-2.5 p-3.5 rounded-[12px] border text-left transition cursor-pointer"
         :class="store.graphicsPreset === presetId
           ? 'bg-[var(--arc-selected)] border-[rgba(var(--accent-rgb),0.55)] text-[var(--arc-text-primary)]'
           : 'bg-[var(--arc-input)] border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--arc-text-primary)] hover:bg-[var(--arc-hover)]'"
       >
         <div class="w-full flex flex-col gap-2">
           <div class="w-full flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2 min-w-0">
+            <div class="flex items-center gap-1.5 min-w-0">
               <span
                 class="text-xs font-mono font-bold tracking-wider whitespace-nowrap"
                 :class="store.graphicsPreset === presetId ? 'text-[var(--accent)]' : 'text-[var(--arc-text-primary)]'"
               >
                 {{ presetMeta[presetId].code }}
               </span>
-              <span class="text-xs font-medium text-[var(--arc-text-secondary)] truncate">
-                {{ presetMeta[presetId].titleRu }}
-              </span>
             </div>
 
             <div class="inline-flex items-center gap-1 shrink-0">
               <span
-                v-for="step in 3"
+                v-for="step in 5"
                 :key="step"
                 class="w-1.5 h-2.5 rounded-[1px] transition-colors"
                 :style="{
@@ -224,10 +227,12 @@ const effectiveScalePct = computed(() =>
 );
 
 const formattedAa = computed(() => {
-  const { msaaSamples, fxaaEnabled } = store.graphicsConfig;
-  if (msaaSamples > 0 && fxaaEnabled) return `${msaaSamples}x+FXAA`;
-  if (msaaSamples > 0) return `MSAA ${msaaSamples}x`;
-  if (fxaaEnabled) return 'FXAA';
+  const rt = store.adaptiveRuntimeState;
+  const effMsaa = rt.capabilitiesReady ? rt.effectiveMsaaSamples : store.graphicsConfig.msaaSamples;
+  const effFxaa = rt.capabilitiesReady ? rt.effectiveFxaaEnabled : store.graphicsConfig.fxaaEnabled;
+  if (effMsaa > 0 && effFxaa) return `MSAA ${effMsaa}x + FXAA`;
+  if (effMsaa > 0) return `MSAA ${effMsaa}x`;
+  if (effFxaa) return 'FXAA';
   return 'Выкл';
 });
 

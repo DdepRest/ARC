@@ -118,8 +118,8 @@ defineExpose({
       </div>
     </div>
 
-    <!-- 3 Permanent Graphics Profiles (No VRAM Locks, No Showcase Card) -->
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+    <!-- 5 Permanent Graphics Profiles (No VRAM Locks, No Showcase Card) -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
       <div
         v-for="preset in presets"
         :key="preset.id"
