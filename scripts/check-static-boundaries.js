@@ -242,6 +242,24 @@ function checkPackagingIdentity(rootDir = REPO_ROOT) {
   if (!pkg.homepage) errors.push('package.json: missing homepage metadata');
   if (!pkg.repository) errors.push('package.json: missing repository metadata');
   if (!pkg.build?.win?.icon) errors.push('package.json: missing build.win.icon');
+  if (pkg.build?.win?.publisherName !== undefined) {
+    errors.push('package.json: unsupported build.win.publisherName must be removed (electron-builder 26 schema)');
+  }
+  if (pkg.build?.win?.signtoolOptions !== undefined || pkg.build?.win?.azureSignOptions !== undefined) {
+    errors.push('package.json: signing options (signtoolOptions/azureSignOptions) must not be configured under unsigned policy');
+  }
+  if (pkg.build?.win?.forceCodeSigning === true) {
+    errors.push('package.json: build.win.forceCodeSigning must not be enabled under unsigned policy');
+  }
+  if (pkg.build?.win?.signExecutable !== false) {
+    errors.push('package.json: build.win.signExecutable must be explicitly false');
+  }
+  if (pkg.build?.win?.verifyUpdateCodeSignature !== false) {
+    errors.push('package.json: build.win.verifyUpdateCodeSignature must be explicitly false');
+  }
+  if (pkg.build?.win?.signAndEditExecutable === false) {
+    errors.push('package.json: build.win.signAndEditExecutable must remain enabled for PE icon/VersionInfo editing');
+  }
   if (pkg.build?.nsis?.deleteAppDataOnUninstall !== false) {
     errors.push('package.json: build.nsis.deleteAppDataOnUninstall must be explicitly false');
   }
@@ -249,10 +267,25 @@ function checkPackagingIdentity(rootDir = REPO_ROOT) {
     errors.push('package.json: build.win.requestedExecutionLevel must be "asInvoker"');
   }
 
+  const extraResources = Array.isArray(pkg.build?.extraResources) ? pkg.build.extraResources : [];
+  const hasPngExtraResource = extraResources.some(
+    (entry) => entry && typeof entry === 'object' && entry.from === 'build/icon.png' && entry.to === 'icon.png'
+  );
+  if (!hasPngExtraResource) {
+    errors.push('package.json: build.extraResources must map build/icon.png -> icon.png');
+  }
+
   const iconIco = path.join(rootDir, pkg.build?.win?.icon || 'build/icon.ico');
   const iconPng = path.join(rootDir, 'build', 'icon.png');
   if (!fs.existsSync(iconIco)) errors.push(`Missing Windows ICO asset: ${path.relative(rootDir, iconIco)}`);
   if (!fs.existsSync(iconPng)) errors.push(`Missing PNG window icon asset: ${path.relative(rootDir, iconPng)}`);
+
+  for (const nsisKey of ['installerIcon', 'uninstallerIcon', 'installerHeaderIcon']) {
+    const rel = pkg.build?.nsis?.[nsisKey];
+    if (!rel || !fs.existsSync(path.join(rootDir, rel))) {
+      errors.push(`Missing NSIS ${nsisKey} asset: ${String(rel || '<unset>')}`);
+    }
+  }
 
   return { errors };
 }
