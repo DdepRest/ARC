@@ -16,12 +16,14 @@ import { useSettingsStore } from '../stores/settings.store';
 import {
   getActiveBottleneckStage,
   getRegisteredBottleneckRawSampleListenerCount,
+  recordDiagnosticFrameSample,
   registerBottleneckRawSampleListener,
   setDiagnosticStage,
 } from '../composables/useRenderBottleneckDiag';
 import {
   getDiagnosticLockOwner,
   releaseDiagnosticExecutionLock,
+  tryAcquireDiagnosticExecutionLock,
 } from './diagnostic-execution-lock';
 import {
   DiagnosticAbortError,
@@ -35,7 +37,9 @@ import {
 } from '../../../components/reactor/modules/reactor-stage1-diagnostics-registry';
 import {
   cancelUnifiedGpuDiagnostics,
+  hasActiveUnifiedDiagnosticsAbortController,
   runUnifiedGpuDiagnostics,
+  useUnifiedGpuDiagnostics,
 } from '../composables/useUnifiedGpuDiagnostics';
 import {
   aggregateChildDiagnosticStatuses,
@@ -612,5 +616,267 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
     );
     expect(useReactor3dSource).toContain('import("./modules/reactor-stage1-debug-bridge")');
     expect(useReactor3dSource).toContain('devBridgeInitGeneration');
+  });
+
+  it('Suite I: Guarded startup transaction releases lock & acquired resources on snapshot throws, protects foreign locks, and allows subsequent successful runs', async () => {
+    const caps = createMockCaps();
+    const qm = createGraphicsQualityManager({
+      renderer: {} as THREE.WebGLRenderer,
+      scene: new THREE.Scene(),
+      materials: { applyPbrBundle: vi.fn(), applyGraphicsConfig: vi.fn() } as any,
+      lighting: { applyGraphicsConfig: vi.fn() } as any,
+      postfx: { applyGraphicsConfig: vi.fn(), setAdaptiveOverrides: vi.fn() } as any,
+      textureRegistry: {
+        mapRequestedResolutionToTier: (res: number) => (res <= 512 ? 512 : res <= 1024 ? 1024 : 2048),
+        requestTier: vi.fn(),
+        updateFiltering: vi.fn(),
+      } as any,
+      studioEnv: { applyQuality: vi.fn(), getCurrentTexture: () => null, dispose: vi.fn() },
+      initialConfig: cloneGraphicsConfig(GRAPHICS_PRESETS.Balanced),
+      capabilities: caps,
+    });
+
+    const settingsStore = useSettingsStore();
+    const uiStore = useUIStore();
+    uiStore.activeTab = 'settings';
+    const diagUi = useUnifiedGpuDiagnostics();
+
+    let activeTier: 512 | 1024 | 2048 = 1024;
+    let gateCount = 0;
+    let isolationActive = false;
+    let currentMode: 'production' | 'neutral-combined' | 'neutral-direct-only' | 'pmrem-only' = 'production';
+    let currentGrayscale = false;
+    let throwInQmSnapshot: (() => Error) | null = () => new Error('QM_SNAPSHOT_BOOM');
+    let throwInIsolationCheck = false;
+
+    const acquireGateSpy = vi.fn(() => {
+      gateCount++;
+      return () => { gateCount = Math.max(0, gateCount - 1); };
+    });
+    const setTransientSpy = vi.fn((cfg: any) => {
+      qm.setTransientDiagnosticConfig(cfg);
+      if (cfg) activeTier = cfg.textureResolution <= 512 ? 512 : cfg.textureResolution <= 1024 ? 1024 : 2048;
+    });
+    const enterSessionSpy = vi.fn(() => {
+      isolationActive = true;
+      currentMode = 'production';
+      currentGrayscale = false;
+      return {
+        activeView: 'default' as const,
+        bloomOverride: null,
+        neutralStudioEnabled: false,
+        swatchesVisible: false,
+        diagnosticMode: 'production' as const,
+        grayscaleEnabled: false,
+      };
+    });
+
+    const unregBridge = registerReactorGpuAuditBridge({
+      vendor: caps.vendor,
+      renderer: caps.rendererName,
+      powerPreference: 'high-performance',
+      capabilities: caps,
+      getEffectiveConfig: () => qm.getEffectiveConfig(),
+      getEffectiveRenderScale: () => qm.getEffectiveConfig().renderScale,
+      getPixelRatio: () => 1,
+      getAdaptiveOverrides: () => qm.getAdaptiveOverrides(),
+      getRuntimeDimensions: () => ({
+        drawingBufferWidth: 1920,
+        drawingBufferHeight: 1080,
+        canvasWidth: 1920,
+        canvasHeight: 1080,
+        bloomTargetWidth: 960,
+        bloomTargetHeight: 540,
+      }),
+      getWebglState: () => 'available',
+      getInfo: () => ({ calls: 30, triangles: 12000, points: 200, lines: 0, frame: 50, geometries: 15, textures: 12 }),
+    });
+
+    const unregPort = registerReactorValidationCapturePort({
+      acquireValidationRenderGate: acquireGateSpy,
+      isValidationRenderGateActive: () => gateCount > 0,
+      acquireQualityWatcherSuppression: () => () => {},
+      isQualityWatcherSuppressed: () => false,
+      setTransientDiagnosticConfig: setTransientSpy,
+      getTransientDiagnosticConfig: () => qm.getTransientDiagnosticConfig(),
+      getQualityManagerSnapshot: () => {
+        if (throwInQmSnapshot) throw throwInQmSnapshot();
+        return qm.getQualityManagerSnapshot();
+      },
+      restoreQualityManagerSnapshot: (snap) => qm.restoreQualityManagerSnapshot(snap),
+      getEffectiveGraphicsConfig: () => qm.getEffectiveConfig(),
+      getGpuCapabilities: () => caps,
+      getAntialiasingState: () => {
+        const eff = qm.getEffectiveConfig();
+        const texType = eff.colorBufferPrecision === 'halfFloat' ? THREE.HalfFloatType : THREE.UnsignedByteType;
+        return {
+          renderTarget1Samples: eff.msaaSamples,
+          renderTarget2Samples: eff.msaaSamples,
+          renderTarget1TextureType: texType,
+          renderTarget2TextureType: texType,
+          fxaaPassEnabled: eff.fxaaEnabled,
+        };
+      },
+      getActivePbrTier: () => activeTier,
+      getExpectedPbrTier: (res) => (res <= 512 ? 512 : res <= 1024 ? 1024 : 2048),
+      enterValidationSession: enterSessionSpy,
+      applyValidationStageMode: (mode, grayscale) => {
+        currentMode = mode;
+        currentGrayscale = grayscale;
+      },
+      captureValidationSnapshot: () => ({
+        ok: true,
+        screenshotDataUrl: VALID_1X1_PNG_DATA_URI,
+        failureReason: null,
+        diagnosticMode: currentMode,
+        grayscaleEnabled: currentGrayscale,
+        bloomPassEnabled: currentMode === 'production',
+        bloomPassStrength: currentMode === 'production' ? 0.5 : 0,
+        canvasInfo: {
+          cssWidth: 1920,
+          cssHeight: 1080,
+          drawingBufferWidth: 1920,
+          drawingBufferHeight: 1080,
+          windowDpr: 1,
+          rendererPixelRatio: 1,
+          effectiveDpr: 1,
+          effectiveRenderScale: 1,
+        },
+        sceneStats: {
+          rendererRender: { sceneCalls: 30, sceneTriangles: 12000, scenePoints: 200, sceneLines: 0, composerTotalCalls: 36, composerTotalTriangles: 12012 },
+          totalMeshes: 24,
+          instancedMeshes: 2,
+          totalInstances: 32,
+          pointLights: 4,
+          lights: {
+            directionalTotal: 2,
+            directionalActive: currentMode === 'pmrem-only' ? 0 : 2,
+            hemisphereTotal: 1,
+            hemisphereActive: currentMode === 'pmrem-only' ? 0 : 1,
+            spotTotal: 2,
+            spotActive: currentMode === 'pmrem-only' ? 0 : 2,
+            pointTotal: 4,
+            pointActive: currentMode === 'production' ? 4 : 0,
+            rectAreaTotal: 0,
+            rectAreaActive: 0,
+          },
+          rendererMemory: { geometries: 15, textures: 12 },
+          textureStats: { activeTier, cachedTiers: [512, 1024, 2048], hybridAssetsUsed: true },
+          hasSceneEnvironment: currentMode !== 'neutral-direct-only',
+          pbrAudit: createRealPbrEntries(),
+        },
+      }),
+      exitValidationSession: () => {
+        isolationActive = false;
+        return { ok: true, errors: [] };
+      },
+      isValidationIsolationActive: () => {
+        if (throwInIsolationCheck) throw new Error('ISOLATION_CHECK_BOOM');
+        return isolationActive;
+      },
+      isLazyIsolationHelperAllocated: () => false,
+    });
+
+    const framePump = setInterval(() => {
+      recordReactorCompletedFrame();
+      recordDiagnosticFrameSample({ fps: 60, frameTime: 16.5, threeUpdateTime: 2.0, drawCalls: 30, particleCount: 500 });
+    }, 4);
+
+    try {
+      // 1. Activate Showcase so a pause token is acquired BEFORE getQualityManagerSnapshot() throws
+      settingsStore.requestShowcaseStart('settings');
+      expect(settingsStore.showcaseActive).toBe(true);
+      expect(settingsStore.isShowcasePaused).toBe(false);
+
+      const failedRun1 = await runUnifiedGpuDiagnostics({
+        presetPostPbrFrames: 1,
+        presetStabilizationMs: 2,
+        presetMeasurementMs: 5,
+        lightingSettleFrames: 1,
+      });
+
+      expect(failedRun1).toBeNull();
+      expect(diagUi.lastReport.value).toBeNull();
+      expect(getDiagnosticLockOwner()).toBeNull();
+      expect(diagUi.runState.value).toBe('failed');
+      expect(diagUi.currentPhaseId.value).toBeNull();
+      expect(diagUi.currentStepLabel.value).toBe('');
+      expect(diagUi.progressPercent.value).toBe(0);
+      expect(hasActiveUnifiedDiagnosticsAbortController()).toBe(false);
+      // Showcase pause token acquired before startup throw must be independently released
+      expect(settingsStore.isShowcasePaused).toBe(false);
+      // No diagnostic phases started
+      expect(acquireGateSpy).not.toHaveBeenCalled();
+      expect(setTransientSpy).not.toHaveBeenCalled();
+      expect(enterSessionSpy).not.toHaveBeenCalled();
+
+      // 2. Exception in another fallible startup snapshot step (isValidationIsolationActive)
+      throwInQmSnapshot = null;
+      throwInIsolationCheck = true;
+      const failedRun2 = await runUnifiedGpuDiagnostics({
+        presetPostPbrFrames: 1,
+        presetStabilizationMs: 2,
+        presetMeasurementMs: 5,
+        lightingSettleFrames: 1,
+      });
+      expect(failedRun2).toBeNull();
+      expect(getDiagnosticLockOwner()).toBeNull();
+      expect(diagUi.runState.value).toBe('failed');
+      expect(hasActiveUnifiedDiagnosticsAbortController()).toBe(false);
+      expect(settingsStore.isShowcasePaused).toBe(false);
+      expect(acquireGateSpy).not.toHaveBeenCalled();
+
+      // 3. Fallback cleanup must NOT release a lock owned by another subsystem
+      // 3a. Foreign lock held before run starts
+      throwInIsolationCheck = false;
+      expect(tryAcquireDiagnosticExecutionLock('arc065')).toBe(true);
+      await runUnifiedGpuDiagnostics();
+      expect(getDiagnosticLockOwner()).toBe('arc065');
+      releaseDiagnosticExecutionLock('arc065');
+
+      // 3b. Foreign lock acquired during startup failure before fallback runs
+      throwInQmSnapshot = () => {
+        releaseDiagnosticExecutionLock('unified-gpu-diag');
+        tryAcquireDiagnosticExecutionLock('preset-benchmark');
+        return new Error('HANDOFF_BOOM');
+      };
+      await runUnifiedGpuDiagnostics();
+      expect(getDiagnosticLockOwner()).toBe('preset-benchmark');
+      expect(diagUi.runState.value).toBe('failed');
+      expect(hasActiveUnifiedDiagnosticsAbortController()).toBe(false);
+      releaseDiagnosticExecutionLock('preset-benchmark');
+
+      // 4. Subsequent normal run acquires lock, completes all 6 phases, and passes R1–R8 cleanly
+      throwInQmSnapshot = null;
+      settingsStore.requestShowcaseStop({ forceSystemStop: true });
+      const recoveredReport = await runUnifiedGpuDiagnostics({
+        presetPostPbrFrames: 1,
+        presetStabilizationMs: 2,
+        presetMeasurementMs: 5,
+        lightingSettleFrames: 1,
+      });
+      expect(recoveredReport).not.toBeNull();
+      expect(recoveredReport?.runState).toBe('completed');
+      expect(recoveredReport?.overallStatus).toBe('PASS');
+      expect(recoveredReport?.restorationStatus).toBe('PASS');
+      expect(recoveredReport?.restorationSteps).toHaveLength(8);
+      expect(recoveredReport?.restorationSteps.every((s) => s.status === 'PASS')).toBe(true);
+      expect(getDiagnosticLockOwner()).toBeNull();
+      expect(hasActiveUnifiedDiagnosticsAbortController()).toBe(false);
+      expect(diagUi.runState.value).toBe('completed');
+
+      // 5. Accidental public planning artifact is deleted while containing directory remains
+      const aistudioDir = path.resolve(process.cwd(), 'public/assets/aistudio');
+      expect(fs.existsSync(aistudioDir)).toBe(true);
+      expect(fs.existsSync(path.join(aistudioDir, 'Paste_December_01__2026_-_1_00AM_b1868833'))).toBe(false);
+    } finally {
+      clearInterval(framePump);
+      unregBridge();
+      unregPort();
+      releaseDiagnosticExecutionLock('arc065');
+      releaseDiagnosticExecutionLock('preset-benchmark');
+      releaseDiagnosticExecutionLock('unified-gpu-diag');
+      settingsStore.requestShowcaseStop({ forceSystemStop: true });
+    }
   });
 });

@@ -3,7 +3,11 @@ import { useUIStore } from '../../../stores/ui.store';
 import { useSystemStore } from '../../../stores/system.store';
 import { useSettingsStore, cloneAdaptiveRuntimeState } from '../stores/settings.store';
 import { cloneGraphicsConfig } from '../logic/graphics-presets';
-import { tryAcquireDiagnosticExecutionLock } from '../logic/diagnostic-execution-lock';
+import {
+  getDiagnosticLockOwner,
+  releaseDiagnosticExecutionLock,
+  tryAcquireDiagnosticExecutionLock,
+} from '../logic/diagnostic-execution-lock';
 import { getActiveBottleneckStage, getRegisteredBottleneckRawSampleListenerCount } from './useRenderBottleneckDiag';
 import {
   getPendingReactorFrameWaiterCount, getReactorCompletedFrameCount, getReactorGpuAuditBridge,
@@ -52,6 +56,10 @@ function markUnstartedItemsCancelled(params: {
   }
 }
 
+export function hasActiveUnifiedDiagnosticsAbortController(): boolean {
+  return activeAbortController !== null;
+}
+
 export function cancelUnifiedGpuDiagnostics(): void {
   if (runState.value === 'running' && activeAbortController) {
     currentStepLabel.value = 'Запрошена отмена — прерывание ожиданий и восстановление...';
@@ -66,66 +74,81 @@ export async function runUnifiedGpuDiagnostics(
     return lastReport.value;
   }
 
-  const presetPostPbrFrames = options.presetPostPbrFrames ?? options.presetSettleFrames ?? 2;
-  const presetStabilizationMs = options.presetStabilizationMs ?? 650;
-  const presetMeasurementMs = options.presetMeasurementMs ?? 2200;
-  const lightingSettleFrames = options.lightingSettleFrames ?? 2;
-  const pbrTimeoutMs = options.pbrTimeoutMs ?? 15000;
-  const pbrPollIntervalMs = options.pbrPollIntervalMs ?? 50;
-  const frameTimeoutMs = options.frameTimeoutMs ?? 4500;
-
-  const uiStore = useUIStore();
-  const systemStore = useSystemStore();
-  const settingsStore = useSettingsStore();
-
-  const startedAtMs = performance.now();
-  const generatedAtIso = new Date().toISOString();
-  const reportId = `arc068-${Date.now()}`;
-
-  const abortController = new AbortController();
-  activeAbortController = abortController;
-  const signal = abortController.signal;
-
-  runState.value = 'running';
-  progressPercent.value = 2;
-  lastExportError.value = null;
-  lastExportPath.value = null;
-
-  const phases: UnifiedDiagnosticPhaseResult[] = PHASE_DEFS.map((d) => ({
-    id: d.id, index: d.index, titleRu: d.titleRu, status: 'SKIPPED',
-    summary: 'Ожидание выполнения', failureReason: null,
-    startedAtIso: null, completedAtIso: null, durationMs: 0,
-  }));
-
-  const setPhase = (
-    id: UnifiedDiagnosticPhaseId,
-    status: UnifiedDiagnosticItemStatus,
-    durationMs: number,
-    summary: string,
-    failureReason: string | null = null
-  ) => {
-    const idx = phases.findIndex((p) => p.id === id);
-    if (idx >= 0) {
-      const nowIso = new Date().toISOString();
-      phases[idx] = {
-        ...phases[idx], status, summary, failureReason,
-        startedAtIso: phases[idx].startedAtIso ?? nowIso,
-        completedAtIso: nowIso,
-        durationMs: Math.max(0, Math.round(durationMs)),
-      };
-    }
-  };
-
-  const presetBenchmarks = createInitialPresetBenchmarks();
-  const aaVerifications = createInitialAaVerifications();
-  const lightingStages = createInitialLightingStages();
+  // Initialize all cleanup handles & transaction state BEFORE any fallible operation
+  let releaseShowcasePauseToken: (() => void) | null = null;
+  let activeRawListenerCleanup: (() => void) | null = null;
+  let releaseValidationGate: (() => void) | null = null;
+  let activeValidationSnapshot: Stage1ManualOverrideSnapshot | null = null;
+  let capturePort: ReturnType<typeof getReactorValidationCapturePort> = null;
+  let gpuBridge: ReturnType<typeof getReactorGpuAuditBridge> = null;
+  let uiStore: ReturnType<typeof useUIStore> | null = null;
+  let systemStore: ReturnType<typeof useSystemStore> | null = null;
+  let settingsStore: ReturnType<typeof useSettingsStore> | null = null;
+  let snapshot: UserDiagnosticStateSnapshot | null = null;
+  let phases: UnifiedDiagnosticPhaseResult[] | null = null;
+  let presetBenchmarks: ReturnType<typeof createInitialPresetBenchmarks> | null = null;
+  let aaVerifications: ReturnType<typeof createInitialAaVerifications> | null = null;
+  let lightingStages: ReturnType<typeof createInitialLightingStages> | null = null;
+  let abortController: AbortController | null = null;
   const warnings: string[] = [];
 
-  const capturePort = getReactorValidationCapturePort();
-  const gpuBridge = getReactorGpuAuditBridge();
+  let startedAtMs = 0, preflightFramesDelta = 0;
+  let generatedAtIso = '', reportId = '', technicalErrorMsg = '';
+  let enteredExecution = false, r7Reached = false, hasTechnicalException = false, wasCancelledByUser = false;
+  let appVersion: string | null = null;
+  let finalRunState: UnifiedDiagnosticRunState = 'failed';
+  let runReport: UnifiedWindowsGpuDiagnosticReport | null = null;
 
-  const snapshot: UserDiagnosticStateSnapshot | null = capturePort
-    ? {
+  const setPhase = (
+    id: UnifiedDiagnosticPhaseId, status: UnifiedDiagnosticItemStatus,
+    durationMs: number, summary: string, failureReason: string | null = null
+  ) => {
+    if (!phases) return;
+    const idx = phases.findIndex((p) => p.id === id);
+    if (idx < 0) return;
+    const nowIso = new Date().toISOString();
+    phases[idx] = {
+      ...phases[idx], status, summary, failureReason,
+      startedAtIso: phases[idx].startedAtIso ?? nowIso, completedAtIso: nowIso,
+      durationMs: Math.max(0, Math.round(durationMs)),
+    };
+  };
+
+  try {
+    runState.value = 'running';
+    currentPhaseId.value = null;
+    currentStepLabel.value = '';
+    progressPercent.value = 2;
+    lastExportError.value = null;
+    lastExportPath.value = null;
+
+    const presetPostPbrFrames = options.presetPostPbrFrames ?? options.presetSettleFrames ?? 2;
+    const presetStabilizationMs = options.presetStabilizationMs ?? 650;
+    const presetMeasurementMs = options.presetMeasurementMs ?? 2200;
+    const lightingSettleFrames = options.lightingSettleFrames ?? 2;
+    const pbrTimeoutMs = options.pbrTimeoutMs ?? 15000;
+    const pbrPollIntervalMs = options.pbrPollIntervalMs ?? 50;
+    const frameTimeoutMs = options.frameTimeoutMs ?? 4500;
+
+    startedAtMs = performance.now(); generatedAtIso = new Date().toISOString(); reportId = `arc068-${Date.now()}`;
+    abortController = new AbortController(); activeAbortController = abortController;
+    const signal = abortController.signal;
+
+    uiStore = useUIStore(); systemStore = useSystemStore(); settingsStore = useSettingsStore();
+    phases = PHASE_DEFS.map((d) => ({
+      id: d.id, index: d.index, titleRu: d.titleRu, status: 'SKIPPED',
+      summary: 'Ожидание выполнения', failureReason: null, startedAtIso: null, completedAtIso: null, durationMs: 0,
+    }));
+    presetBenchmarks = createInitialPresetBenchmarks();
+    aaVerifications = createInitialAaVerifications();
+    lightingStages = createInitialLightingStages();
+    capturePort = getReactorValidationCapturePort(); gpuBridge = getReactorGpuAuditBridge();
+
+    if (capturePort) {
+      const showcaseActive = Boolean(settingsStore.showcaseActive);
+      const preRunShowcasePaused = Boolean(settingsStore.isShowcasePaused);
+      if (showcaseActive) releaseShowcasePauseToken = settingsStore.acquireShowcasePauseToken();
+      snapshot = {
         graphicsPreset: settingsStore.graphicsPreset,
         graphicsConfig: cloneGraphicsConfig(settingsStore.graphicsConfig),
         hasUserSelectedGraphicsPreset: Boolean(settingsStore.hasUserSelectedGraphicsPreset),
@@ -133,34 +156,21 @@ export async function runUnifiedGpuDiagnostics(
         renderScale: settingsStore.renderScale,
         adaptiveRuntimeState: cloneAdaptiveRuntimeState(settingsStore.adaptiveRuntimeState),
         rawGraphicsStorage: captureRawGraphicsStorage(),
-        showcaseActive: Boolean(settingsStore.showcaseActive),
+        showcaseActive,
         showcaseRemainingSec: Number(settingsStore.showcaseRemainingSec || 0),
         showcasePreviousTab: settingsStore.showcasePreviousTab,
         showcaseEmergencyStopGenAtStart: settingsStore.getShowcaseEmergencyStopGeneration(),
-        isShowcasePaused: Boolean(settingsStore.isShowcasePaused),
+        isShowcasePaused: preRunShowcasePaused,
         qualityManagerSnapshot: capturePort.getQualityManagerSnapshot(),
         hadPreRunStage1ManualOverrides: capturePort.isValidationIsolationActive(),
         baselineRawListenerCount: getRegisteredBottleneckRawSampleListenerCount(),
         baselinePendingFrameWaiterCount: getPendingReactorFrameWaiterCount(),
         uiActiveTab: uiStore.activeTab,
         activeBottleneckStage: getActiveBottleneckStage(),
-      }
-    : null;
-
-  let releaseShowcasePauseToken: (() => void) | null = null;
-  let activeRawListenerCleanup: (() => void) | null = null;
-  let releaseValidationGate: (() => void) | null = null;
-  let activeValidationSnapshot: Stage1ManualOverrideSnapshot | null = null;
-  let hasTechnicalException = false;
-  let technicalErrorMsg = '';
-  let wasCancelledByUser = false;
-  let preflightFramesDelta = 0;
-  let appVersion: string | null = null;
-
-  try {
-    if (snapshot?.showcaseActive) {
-      releaseShowcasePauseToken = settingsStore.acquireShowcasePauseToken();
+      };
     }
+
+    enteredExecution = true;
 
     currentPhaseId.value = 'phase-1-preflight';
     currentStepLabel.value = 'Фаза 1: Проверка окружения Windows / Electron и захват порта...';
@@ -176,22 +186,15 @@ export async function runUnifiedGpuDiagnostics(
     } catch { appVersion = null; }
 
     if (!capturePort || !gpuBridge || gpuBridge.getWebglState() !== 'available') {
-      setPhase(
-        'phase-1-preflight', 'FAIL', performance.now() - p1Start,
-        'Порт валидации Реактора или WebGL2 контекст недоступен.',
-        'WebGL2 / ValidationPort недоступен'
-      );
+      setPhase('phase-1-preflight', 'FAIL', performance.now() - p1Start,
+        'Порт валидации Реактора или WebGL2 контекст недоступен.', 'WebGL2 / ValidationPort недоступен');
     } else {
       releaseValidationGate = capturePort.acquireValidationRenderGate();
       const f0 = getReactorCompletedFrameCount();
       await waitForCompletedReactorFrames(2, { timeoutMs: frameTimeoutMs, signal });
       preflightFramesDelta = Math.max(0, getReactorCompletedFrameCount() - f0);
-      const osText = systemStore.info?.os || 'unavailable';
-      const elText = systemStore.info?.electronVersion || 'unavailable';
-      setPhase(
-        'phase-1-preflight', 'PASS', performance.now() - p1Start,
-        `Среда готова (${osText}, Electron ${elText}, +${preflightFramesDelta} кадр.).`
-      );
+      setPhase('phase-1-preflight', 'PASS', performance.now() - p1Start,
+        `Среда готова (${systemStore.info?.os || 'unavailable'}, Electron ${systemStore.info?.electronVersion || 'unavailable'}, +${preflightFramesDelta} кадр.).`);
     }
     progressPercent.value = 12;
 
@@ -201,19 +204,15 @@ export async function runUnifiedGpuDiagnostics(
       const p2Start = performance.now();
       const caps = gpuBridge.capabilities;
       if (caps.isSoftwareGl) warnings.push('Обнаружен программный WebGL-рендерер (Software GL).');
-      if (!caps.supportsHalfFloatColorBuffer) {
-        warnings.push('Отсутствует аппаратная поддержка HalfFloat color-buffer (EXT_color_buffer_float).');
-      }
+      if (!caps.supportsHalfFloatColorBuffer) warnings.push('Отсутствует аппаратная поддержка HalfFloat color-buffer (EXT_color_buffer_float).');
       const p2Status: UnifiedDiagnosticItemStatus = !caps.isWebGL2
         ? 'FAIL'
         : caps.isSoftwareGl || !caps.supportsHalfFloatColorBuffer ? 'WARN' : 'PASS';
       const hfList = (caps.supportedMsaaTiersHalfFloat ?? []).join(', ') || 'нет';
       const ubList = (caps.supportedMsaaTiersUnsignedByte ?? []).join(', ') || 'нет';
-      setPhase(
-        'phase-2-gpu-capabilities', p2Status, performance.now() - p2Start,
+      setPhase('phase-2-gpu-capabilities', p2Status, performance.now() - p2Start,
         `${caps.rendererName} | WebGL2=${caps.isWebGL2} | HalfFloat=${caps.supportsHalfFloatColorBuffer} | RGBA16F MSAA=[${hfList}] | RGBA8 MSAA=[${ubList}]`,
-        !caps.isWebGL2 ? 'WebGL2 недоступен' : null
-      );
+        !caps.isWebGL2 ? 'WebGL2 недоступен' : null);
     }
     progressPercent.value = 20;
 
@@ -229,22 +228,16 @@ export async function runUnifiedGpuDiagnostics(
       });
       const p3Status = aggregateChildDiagnosticStatuses(presetBenchmarks.map((b) => b.status));
       const p3DoneCount = presetBenchmarks.filter((b) => b.status !== 'SKIPPED').length;
-      setPhase(
-        'phase-3-preset-benchmarks', p3Status, performance.now() - p3Start,
+      setPhase('phase-3-preset-benchmarks', p3Status, performance.now() - p3Start,
         `Завершено профилей: ${p3DoneCount}/5 (${p3Status}).`,
-        p3Status === 'FAIL' ? 'Ошибка на одном из профилей' : null
-      );
+        p3Status === 'FAIL' ? 'Ошибка на одном из профилей' : null);
 
       currentPhaseId.value = 'phase-4-aa-verification';
       const p4Status = aggregateChildDiagnosticStatuses(aaVerifications.map((a) => a.status));
       const aaDoneCount = aaVerifications.filter((a) => a.status !== 'SKIPPED').length;
-      setPhase(
-        'phase-4-aa-verification', p4Status, 12,
-        p4Status === 'FAIL'
-          ? 'Обнаружено расхождение параметров MSAA/FXAA.'
-          : `Проверено ${aaDoneCount}/5 профилей PostFX RT1/RT2 (${p4Status}).`,
-        p4Status === 'FAIL' ? 'Инварианты PostFX AA нарушены' : null
-      );
+      setPhase('phase-4-aa-verification', p4Status, 12,
+        p4Status === 'FAIL' ? 'Обнаружено расхождение параметров MSAA/FXAA.' : `Проверено ${aaDoneCount}/5 профилей PostFX RT1/RT2 (${p4Status}).`,
+        p4Status === 'FAIL' ? 'Инварианты PostFX AA нарушены' : null);
     }
 
     if (!signal.aborted && releaseValidationGate && capturePort && snapshot) {
@@ -265,99 +258,110 @@ export async function runUnifiedGpuDiagnostics(
         : aggregateChildDiagnosticStatuses(lightingStages.map((s) => s.status));
       const p5FailureReason = !p5Outcome.baselineValid
         ? p5Outcome.baselineFailureReason || 'Невалидный базовый снапшот Stage 1'
-        : p5Status === 'FAIL'
-          ? lightingStages.find((s) => s.status === 'FAIL')?.reason || 'Ошибка Stage 1 проверки'
-          : null;
-      setPhase(
-        'phase-5-lighting-validation', p5Status, performance.now() - p5Start,
-        !p5Outcome.baselineValid
-          ? `Базовая телеметрия Stage 1 недоступна: ${p5FailureReason}`
-          : `Захвачено стадий освещения: ${p5PassCount}/5 (${p5Status}).`,
-        p5FailureReason
-      );
+        : p5Status === 'FAIL' ? lightingStages.find((s) => s.status === 'FAIL')?.reason || 'Ошибка Stage 1 проверки' : null;
+      setPhase('phase-5-lighting-validation', p5Status, performance.now() - p5Start,
+        !p5Outcome.baselineValid ? `Базовая телеметрия Stage 1 недоступна: ${p5FailureReason}` : `Захвачено стадий освещения: ${p5PassCount}/5 (${p5Status}).`,
+        p5FailureReason);
     }
   } catch (err: any) {
-    if (isDiagnosticAbortError(err) || signal.aborted) {
+    if (enteredExecution && (isDiagnosticAbortError(err) || abortController?.signal.aborted)) {
       wasCancelledByUser = true;
-      markUnstartedItemsCancelled({ presetBenchmarks, aaVerifications, lightingStages });
-      if (currentPhaseId.value && currentPhaseId.value !== 'phase-6-restoration') {
+      if (presetBenchmarks && aaVerifications && lightingStages) {
+        markUnstartedItemsCancelled({ presetBenchmarks, aaVerifications, lightingStages });
+      }
+      if (currentPhaseId.value && currentPhaseId.value !== 'phase-6-restoration' && phases) {
         const activePh = phases.find((p) => p.id === currentPhaseId.value);
-        if (activePh && activePh.status === 'SKIPPED') {
-          setPhase(currentPhaseId.value, 'WARN', 0, 'Прервано пользователем');
-        }
+        if (activePh && activePh.status === 'SKIPPED') setPhase(currentPhaseId.value, 'WARN', 0, 'Прервано пользователем');
       }
     } else {
       hasTechnicalException = true;
       technicalErrorMsg = sanitizeDiagnosticText(err?.message || String(err));
     }
   } finally {
-    if (signal.aborted && !hasTechnicalException) {
-      wasCancelledByUser = true;
-      markUnstartedItemsCancelled({ presetBenchmarks, aaVerifications, lightingStages });
+    try {
+      if (
+        enteredExecution && phases && presetBenchmarks && aaVerifications &&
+        lightingStages && settingsStore && uiStore && systemStore
+      ) {
+        if (abortController?.signal.aborted && !hasTechnicalException) {
+          wasCancelledByUser = true;
+          markUnstartedItemsCancelled({ presetBenchmarks, aaVerifications, lightingStages });
+        }
+        currentPhaseId.value = 'phase-6-restoration';
+        currentStepLabel.value = 'Фаза 6: Транзакционное восстановление состояния (R1–R8)...';
+        const p6Start = performance.now();
+
+        const { restorationSteps, restorationErrors, restorationStatus, safetyOverrideReason } =
+          executeTransactionalRestorationR1ToR8({
+            snapshot, capturePort: capturePort ?? null, gpuBridge: gpuBridge ?? null, settingsStore, uiStore,
+            getActiveRawListenerCleanup: () => activeRawListenerCleanup,
+            clearActiveRawListenerCleanup: () => { activeRawListenerCleanup = null; },
+            getActiveValidationSnapshot: () => activeValidationSnapshot,
+            clearActiveValidationSnapshot: () => { activeValidationSnapshot = null; },
+            getReleaseShowcasePauseToken: () => releaseShowcasePauseToken,
+            clearReleaseShowcasePauseToken: () => { releaseShowcasePauseToken = null; },
+            getReleaseValidationGate: () => releaseValidationGate,
+            clearReleaseValidationGate: () => { releaseValidationGate = null; },
+            warnings,
+          });
+        r7Reached = true;
+
+        setPhase('phase-6-restoration', restorationStatus, performance.now() - p6Start,
+          restorationStatus === 'PASS' ? 'Все 8 шагов восстановления (R1–R8) выполнены без утечек.' : 'Обнаружена ошибка восстановления в одном из шагов R1–R8.',
+          restorationStatus === 'FAIL' ? restorationErrors.join('; ') : null);
+
+        const { runState: computedRunState, overallStatus } = evaluateUnifiedDiagnosticStatusPrecedence({
+          restorationStatus, restorationSteps, hasTechnicalException, wasCancelledByUser,
+          phases, presetBenchmarks, aaVerifications, lightingStages,
+        });
+        finalRunState = computedRunState;
+        const { recommendedPreset, reason: advisoryReason } = chooseAdvisoryRecommendedPreset(presetBenchmarks);
+        const buildMeta = getRuntimeBuildMetadata(appVersion ?? undefined);
+
+        runReport = buildUnifiedGpuDiagnosticReport({
+          reportId, generatedAtIso, totalDurationMs: Math.max(0, Math.round(performance.now() - startedAtMs)),
+          runState: finalRunState, overallStatus, restorationStatus, hasTechnicalException, technicalErrorMsg,
+          advisoryRecommendedPreset: recommendedPreset, advisoryRecommendationReason: advisoryReason,
+          userSavedPreset: snapshot?.graphicsPreset ?? settingsStore.graphicsPreset,
+          safetyOverride: {
+            occurred: safetyOverrideReason !== null, reason: safetyOverrideReason,
+            initialEmergencyStopGeneration: snapshot?.showcaseEmergencyStopGenAtStart ?? 0,
+            finalEmergencyStopGeneration: settingsStore.getShowcaseEmergencyStopGeneration(),
+          },
+          appVersion, buildMeta, systemInfo: systemStore.info,
+          gpuBridge: gpuBridge ?? null, validationPortReady: Boolean(capturePort),
+          preflightFramesDelta, phases, presetBenchmarks, aaVerifications,
+          lightingStages, restorationSteps, restorationErrors, warnings,
+        });
+        lastReport.value = runReport;
+      } else {
+        finalRunState = 'failed';
+        runReport = null;
+        lastReport.value = null;
+      }
+    } catch (restErr: any) {
+      hasTechnicalException = true;
+      technicalErrorMsg = sanitizeDiagnosticText(restErr?.message || String(restErr));
+      finalRunState = 'failed';
+      runReport = null;
+      lastReport.value = null;
+    } finally {
+      if (activeRawListenerCleanup) { const fn = activeRawListenerCleanup; activeRawListenerCleanup = null; try { fn(); } catch {} }
+      if (activeValidationSnapshot && capturePort) { const snap = activeValidationSnapshot; activeValidationSnapshot = null; try { capturePort.exitValidationSession(snap); } catch {} }
+      if (releaseValidationGate) { const fn = releaseValidationGate; releaseValidationGate = null; try { fn(); } catch {} }
+      if (releaseShowcasePauseToken) { const fn = releaseShowcasePauseToken; releaseShowcasePauseToken = null; try { fn(); } catch {} }
+      if (!r7Reached && getDiagnosticLockOwner() === 'unified-gpu-diag') {
+        releaseDiagnosticExecutionLock('unified-gpu-diag');
+      }
+      activeAbortController = null;
+      runState.value = finalRunState === 'running' ? 'failed' : finalRunState;
+      currentPhaseId.value = null;
+      currentStepLabel.value = '';
+      progressPercent.value = enteredExecution ? 100 : 0;
     }
-
-    currentPhaseId.value = 'phase-6-restoration';
-    currentStepLabel.value = 'Фаза 6: Транзакционное восстановление состояния (R1–R8)...';
-    const p6Start = performance.now();
-
-    const { restorationSteps, restorationErrors, restorationStatus, safetyOverrideReason } =
-      executeTransactionalRestorationR1ToR8({
-        snapshot, capturePort: capturePort ?? null, gpuBridge: gpuBridge ?? null,
-        settingsStore, uiStore,
-        getActiveRawListenerCleanup: () => activeRawListenerCleanup,
-        clearActiveRawListenerCleanup: () => { activeRawListenerCleanup = null; },
-        getActiveValidationSnapshot: () => activeValidationSnapshot,
-        clearActiveValidationSnapshot: () => { activeValidationSnapshot = null; },
-        getReleaseShowcasePauseToken: () => releaseShowcasePauseToken,
-        clearReleaseShowcasePauseToken: () => { releaseShowcasePauseToken = null; },
-        getReleaseValidationGate: () => releaseValidationGate,
-        clearReleaseValidationGate: () => { releaseValidationGate = null; },
-        warnings,
-      });
-
-    setPhase(
-      'phase-6-restoration', restorationStatus, performance.now() - p6Start,
-      restorationStatus === 'PASS'
-        ? 'Все 8 шагов восстановления (R1–R8) выполнены без утечек.'
-        : 'Обнаружена ошибка восстановления в одном из шагов R1–R8.',
-      restorationStatus === 'FAIL' ? restorationErrors.join('; ') : null
-    );
-
-    const { runState: finalRunState, overallStatus } = evaluateUnifiedDiagnosticStatusPrecedence({
-      restorationStatus, restorationSteps, hasTechnicalException, wasCancelledByUser,
-      phases, presetBenchmarks, aaVerifications, lightingStages,
-    });
-    const { recommendedPreset, reason: advisoryReason } = chooseAdvisoryRecommendedPreset(presetBenchmarks);
-    const buildMeta = getRuntimeBuildMetadata(appVersion ?? undefined);
-
-    lastReport.value = buildUnifiedGpuDiagnosticReport({
-      reportId, generatedAtIso,
-      totalDurationMs: Math.max(0, Math.round(performance.now() - startedAtMs)),
-      runState: finalRunState, overallStatus, restorationStatus,
-      hasTechnicalException, technicalErrorMsg,
-      advisoryRecommendedPreset: recommendedPreset,
-      advisoryRecommendationReason: advisoryReason,
-      userSavedPreset: snapshot?.graphicsPreset ?? settingsStore.graphicsPreset,
-      safetyOverride: {
-        occurred: safetyOverrideReason !== null,
-        reason: safetyOverrideReason,
-        initialEmergencyStopGeneration: snapshot?.showcaseEmergencyStopGenAtStart ?? 0,
-        finalEmergencyStopGeneration: settingsStore.getShowcaseEmergencyStopGeneration(),
-      },
-      appVersion, buildMeta, systemInfo: systemStore.info,
-      gpuBridge: gpuBridge ?? null, validationPortReady: Boolean(capturePort),
-      preflightFramesDelta, phases, presetBenchmarks, aaVerifications,
-      lightingStages, restorationSteps, restorationErrors, warnings,
-    });
-
-    activeAbortController = null;
-    runState.value = finalRunState;
-    currentPhaseId.value = null;
-    currentStepLabel.value = '';
-    progressPercent.value = 100;
   }
 
-  return lastReport.value;
+  return runReport;
 }
 
 export async function exportLastUnifiedGpuReport(): Promise<void> {
