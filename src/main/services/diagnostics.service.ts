@@ -383,7 +383,9 @@ export class DiagnosticsService {
       return { success: true, exportedFormat: 'json', filePath: result.filePath };
     } catch (err: any) {
       logger.error('[Diagnostics] Failed to export diagnostics:', err);
-      return { success: false, error: err?.message || String(err) };
+      const { sanitizeDiagnosticText } = await import('../../shared/diagnostics/unified-gpu-report-html');
+      const rawMsg = err?.message || String(err);
+      return { success: false, error: sanitizeDiagnosticText(maskSecrets(rawMsg)) };
     }
   }
 }

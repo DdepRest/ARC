@@ -34,6 +34,7 @@ import { ReactorTextureRegistry } from '../modules/reactor-texture-registry';
 import { ColorGradingVignetteShader } from '../modules/reactor-postfx-shaders';
 import type { ReactorPostFX } from '../modules/reactor-postfx';
 import { attachStage1Diagnostics } from '../modules/reactor-stage1-diagnostics';
+import { attachStage1DevDebugBridge } from '../modules/reactor-stage1-debug-bridge';
 import { getStage1AutomationController } from '../modules/reactor-stage1-diagnostics-registry';
 import {
   captureCurrentGraphicsSnapshot,
@@ -222,6 +223,13 @@ function createDiagnosticsHarness() {
     textureRegistry,
     onRenderLeaseChange,
   });
+  let cleanupDevBridge: (() => void) | null = attachStage1DevDebugBridge(diag);
+  const origDispose = diag.dispose.bind(diag);
+  diag.dispose = () => {
+    cleanupDevBridge?.();
+    cleanupDevBridge = null;
+    origDispose();
+  };
 
   const runtimeConfig = cloneGraphicsConfig(GRAPHICS_PRESETS.Balanced);
   let effectiveRenderScale = 1.0;

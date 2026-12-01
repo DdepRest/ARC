@@ -9,7 +9,6 @@ import {
   type Stage1IsolationHelper,
 } from './reactor-neutral-only-diagnostic';
 import { captureStage1FrameSnapshot, collectStage1SceneStats } from './reactor-diagnostics-snapshot';
-import { attachStage1DevDebugBridge } from './reactor-stage1-debug-bridge';
 import type { Stage1CapturedFrameSnapshot, Stage1ManualOverrideSnapshot, Stage1RestorationResult, Stage1SceneStats, Stage1ViewPreset } from './reactor-diagnostics-types';
 
 export type { Stage1DiagnosticMode, Stage1ViewPreset };
@@ -351,7 +350,6 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     };
   };
 
-  let cleanupDevBridge: (() => void) | null = null;
   const controller: Stage1DiagnosticsController = {
     applyPostUpdateAndRender,
     isRenderLeaseActive: () => activeRenderGateTokens.size > 0,
@@ -368,8 +366,6 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
     setNeutralOnlyLightingMode, setGrayscaleMode, isGrayscaleMode, getSceneStats, resetOverrides,
     dispose: () => {
       validationSessionActive = false;
-      cleanupDevBridge?.();
-      cleanupDevBridge = null;
       if (activeRenderGateTokens.size > 0) {
         activeRenderGateTokens.clear();
         deps.onRenderLeaseChange?.(false);
@@ -384,8 +380,5 @@ export function attachStage1Diagnostics(deps: Stage1DiagnosticsDeps): Stage1Diag
       }
     },
   };
-  if (import.meta.env.DEV) {
-    cleanupDevBridge = attachStage1DevDebugBridge(controller);
-  }
   return controller;
 }

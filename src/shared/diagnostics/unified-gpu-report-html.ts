@@ -1,9 +1,33 @@
 import type {
-  UnifiedDiagnosticItemStatus,
-  UnifiedDiagnosticOverallStatus,
-  UnifiedDiagnosticRunState,
   UnifiedWindowsGpuDiagnosticReport,
 } from './unified-gpu-report-types';
+import {
+  EXPECTED_LIGHTING_STAGE_IDS,
+  EXPECTED_PHASE_IDS,
+  EXPECTED_PRESET_IDS,
+  EXPECTED_RESTORATION_STEP_IDS,
+  getDecodedPngDataUriByteLength,
+  isValidReportPngDataUri,
+  MAX_UNIFIED_REPORT_BYTES,
+  measureUtf8Bytes,
+  UNIFIED_REPORT_MAX_AGGREGATE_PNG_BYTES,
+  UNIFIED_REPORT_MAX_PNG_BYTES,
+  validateUnifiedGpuReportPayload,
+} from './unified-gpu-report-validator';
+
+export {
+  EXPECTED_LIGHTING_STAGE_IDS,
+  EXPECTED_PHASE_IDS,
+  EXPECTED_PRESET_IDS,
+  EXPECTED_RESTORATION_STEP_IDS,
+  getDecodedPngDataUriByteLength,
+  isValidReportPngDataUri,
+  MAX_UNIFIED_REPORT_BYTES,
+  measureUtf8Bytes,
+  UNIFIED_REPORT_MAX_AGGREGATE_PNG_BYTES,
+  UNIFIED_REPORT_MAX_PNG_BYTES,
+  validateUnifiedGpuReportPayload,
+};
 
 export const UNIFIED_GPU_REPORT_TITLE =
   'ARC-068 Unified Windows GPU & Reactor Diagnostic Report';
@@ -11,32 +35,8 @@ export const UNIFIED_GPU_REPORT_TITLE =
 export const UNIFIED_GPU_REPORT_CSP =
   "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';";
 
-export const MAX_UNIFIED_REPORT_BYTES = 25 * 1024 * 1024;
 export const SAFE_HTML_FILENAME_REGEX =
   /^arc-gpu-validation-report-[A-Za-z0-9_-]{4,64}\.html$/;
-
-const PNG_PREFIX = 'data:image/png;base64,';
-const BASE64_CHARS_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
-
-const ALLOWED_RUN_STATES = new Set<UnifiedDiagnosticRunState>([
-  'idle',
-  'running',
-  'completed',
-  'failed',
-  'cancelled',
-]);
-const ALLOWED_ITEM_STATUSES = new Set<UnifiedDiagnosticItemStatus>([
-  'PASS',
-  'WARN',
-  'FAIL',
-  'SKIPPED',
-]);
-const ALLOWED_OVERALL_STATUSES = new Set<UnifiedDiagnosticOverallStatus>([
-  'PASS',
-  'WARN',
-  'FAIL',
-]);
 
 export function sanitizeDiagnosticText(raw: unknown, maxLen = 512): string {
   if (raw === null || raw === undefined) return '';
@@ -63,90 +63,21 @@ export function escapeHtml(raw: unknown, maxLen = 512): string {
     .replace(/'/g, '&#39;');
 }
 
-function decodeFirst8Base64Bytes(b64: string): number[] | null {
-  try {
-    if (b64.length < 12) return null;
-    const slice = b64.slice(0, 12);
-    if (typeof Buffer !== 'undefined') {
-      const buf = Buffer.from(slice, 'base64');
-      return buf.length >= 8 ? Array.from(buf.subarray(0, 8)) : null;
-    }
-    if (typeof atob === 'function') {
-      const bin = atob(slice);
-      if (bin.length < 8) return null;
-      return Array.from({ length: 8 }, (_, i) => bin.charCodeAt(i) & 0xff);
-    }
-    return null;
-  } catch { return null; }
-}
-
-export function isValidReportPngDataUri(value: unknown): value is string {
-  if (typeof value !== 'string' || !value.startsWith(PNG_PREFIX) || value.length > 10 * 1024 * 1024) return false;
-  const b64 = value.slice(PNG_PREFIX.length);
-  if (b64.length < 32 || b64.length % 4 !== 0 || !BASE64_CHARS_REGEX.test(b64)) return false;
-  const bytes = decodeFirst8Base64Bytes(b64);
-  return Boolean(bytes && bytes.length >= 8 && PNG_SIGNATURE.every((sig, i) => bytes[i] === sig));
-}
-
-export function measureUtf8Bytes(text: string): number {
-  if (typeof Buffer !== 'undefined') return Buffer.byteLength(text, 'utf8');
-  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(text).byteLength;
-  return text.length * 2;
-}
-
 export function sanitizeReportFilename(candidate?: unknown, fallbackDate = new Date()): string {
   if (typeof candidate === 'string') {
     const trimmed = candidate.trim();
-    if (!trimmed.includes('/') && !trimmed.includes('\\') && !trimmed.includes(':') && !trimmed.includes('..') && SAFE_HTML_FILENAME_REGEX.test(trimmed)) {
+    if (
+      !trimmed.includes('/') &&
+      !trimmed.includes('\\') &&
+      !trimmed.includes(':') &&
+      !trimmed.includes('..') &&
+      SAFE_HTML_FILENAME_REGEX.test(trimmed)
+    ) {
       return trimmed;
     }
   }
   const iso = fallbackDate.toISOString().replace(/[:.]/g, '-').replace(/[^A-Za-z0-9_-]/g, '');
   return `arc-gpu-validation-report-${iso.slice(0, 24)}.html`;
-}
-
-const isFiniteOrNull = (v: unknown): v is number | null => v === null || (typeof v === 'number' && Number.isFinite(v));
-
-export function validateUnifiedGpuReportPayload(
-  input: unknown
-): { valid: true; report: UnifiedWindowsGpuDiagnosticReport } | { valid: false; error: string } {
-  if (!input || typeof input !== 'object') return { valid: false, error: 'Report payload must be an object' };
-  let serializedSize = 0;
-  try { serializedSize = measureUtf8Bytes(JSON.stringify(input)); } catch { return { valid: false, error: 'Report payload is not JSON-serializable' }; }
-  if (serializedSize > MAX_UNIFIED_REPORT_BYTES) return { valid: false, error: 'Report payload exceeds 25 MB limit' };
-
-  const r = input as Record<string, any>;
-  if (r.schemaVersion !== 'arc-068-v1') return { valid: false, error: 'Unsupported report schemaVersion' };
-  if (typeof r.reportId !== 'string' || r.reportId.length < 4 || r.reportId.length > 128) return { valid: false, error: 'Invalid reportId' };
-  if (typeof r.generatedAtIso !== 'string' || r.generatedAtIso.length > 64) return { valid: false, error: 'Invalid generatedAtIso' };
-  if (typeof r.totalDurationMs !== 'number' || !Number.isFinite(r.totalDurationMs) || r.totalDurationMs < 0) return { valid: false, error: 'Invalid totalDurationMs' };
-  if (!ALLOWED_RUN_STATES.has(r.runState)) return { valid: false, error: 'Invalid runState' };
-  if (!ALLOWED_OVERALL_STATUSES.has(r.overallStatus)) return { valid: false, error: 'Invalid overallStatus' };
-  if (r.restorationStatus !== 'PASS' && r.restorationStatus !== 'FAIL') return { valid: false, error: 'Invalid restorationStatus' };
-  if (!r.runtimeInfo || typeof r.runtimeInfo !== 'object') return { valid: false, error: 'Missing runtimeInfo section' };
-  if (!r.safetyOverride || typeof r.safetyOverride !== 'object') return { valid: false, error: 'Missing safetyOverride section' };
-  if (!Array.isArray(r.phases) || r.phases.length !== 6) return { valid: false, error: 'Report must contain exactly 6 phase entries' };
-  if (!Array.isArray(r.presetBenchmarks) || r.presetBenchmarks.length !== 5) return { valid: false, error: 'Report must contain exactly 5 preset benchmark entries' };
-  if (!Array.isArray(r.aaVerifications) || r.aaVerifications.length !== 5) return { valid: false, error: 'Report must contain exactly 5 AA verification entries' };
-  if (!Array.isArray(r.lightingStages) || r.lightingStages.length !== 5) return { valid: false, error: 'Report must contain exactly 5 lighting stage entries' };
-  if (!Array.isArray(r.restorationSteps) || r.restorationSteps.length !== 8) return { valid: false, error: 'Report must contain exactly 8 restoration step entries' };
-  if (!Array.isArray(r.restorationErrors) || r.restorationErrors.length > 64) return { valid: false, error: 'Invalid restorationErrors collection' };
-  if (!Array.isArray(r.warnings) || r.warnings.length > 64) return { valid: false, error: 'Invalid warnings collection' };
-
-  for (const ph of r.phases) if (!ph || !ALLOWED_ITEM_STATUSES.has(ph.status)) return { valid: false, error: 'Invalid phase status in phases array' };
-  for (const pb of r.presetBenchmarks) {
-    if (!pb || !ALLOWED_ITEM_STATUSES.has(pb.status)) return { valid: false, error: 'Invalid status in presetBenchmarks' };
-    if (!isFiniteOrNull(pb.avgFps) || !isFiniteOrNull(pb.cpuLoadPercent) || !isFiniteOrNull(pb.gpuLoadPercent)) return { valid: false, error: 'Non-finite telemetry metric in presetBenchmarks' };
-  }
-  for (const aa of r.aaVerifications) if (!aa || !ALLOWED_ITEM_STATUSES.has(aa.status)) return { valid: false, error: 'Invalid status in aaVerifications' };
-  for (const st of r.lightingStages) {
-    if (!st || !ALLOWED_ITEM_STATUSES.has(st.status)) return { valid: false, error: 'Invalid status in lightingStages' };
-    if (st.screenshotDataUrl !== null && !isValidReportPngDataUri(st.screenshotDataUrl)) return { valid: false, error: `Invalid PNG screenshot in lighting stage ${String(st.stageId)}` };
-    if (!Array.isArray(st.pbrAudit) || st.pbrAudit.length > 16) return { valid: false, error: 'Invalid pbrAudit array in lightingStages' };
-  }
-  for (const rs of r.restorationSteps) if (!rs || !ALLOWED_ITEM_STATUSES.has(rs.status)) return { valid: false, error: 'Invalid status in restorationSteps' };
-
-  return { valid: true, report: r as UnifiedWindowsGpuDiagnosticReport };
 }
 
 export function prepareValidatedHtmlReportExport(
@@ -165,7 +96,9 @@ export function prepareValidatedHtmlReportExport(
   const validated = validateUnifiedGpuReportPayload(req.reportData);
   if (validated.valid === false) return validated;
   const html = renderUnifiedGpuDiagnosticHtmlReport(validated.report);
-  if (measureUtf8Bytes(html) > MAX_UNIFIED_REPORT_BYTES) return { valid: false, error: 'Generated HTML report exceeds 25 MB limit' };
+  if (measureUtf8Bytes(html) > MAX_UNIFIED_REPORT_BYTES) {
+    return { valid: false, error: 'Generated HTML report exceeds 25 MB limit' };
+  }
   return { valid: true, html, safeFilename: sanitizeReportFilename(req.defaultFilename) };
 }
 
@@ -175,38 +108,60 @@ function fmtNum(val: number | null | undefined, suffix = '', digits = 1): string
   return suffix ? `${formatted} ${suffix}` : formatted;
 }
 
-const statusClass = (s: string) => (s === 'PASS' ? 'st-pass' : s === 'WARN' ? 'st-warn' : s === 'FAIL' ? 'st-fail' : 'st-skip');
+function fmtOptMeta(val: string | null | undefined): string {
+  if (val === null || val === undefined || val.trim() === '') return 'unavailable';
+  return escapeHtml(val);
+}
+
+const statusClass = (s: string) =>
+  s === 'PASS' ? 'st-pass' : s === 'WARN' ? 'st-warn' : s === 'FAIL' ? 'st-fail' : 'st-skip';
 
 export function renderUnifiedGpuDiagnosticHtmlReport(report: UnifiedWindowsGpuDiagnosticReport): string {
   const rt = report.runtimeInfo;
   const caps = report.gpuCapabilities;
 
   const phasesRows = report.phases
-    .map((p) => `<tr><td>${escapeHtml(p.index)}</td><td><code>${escapeHtml(p.id)}</code> · ${escapeHtml(p.titleRu)}</td><td><span class="badge ${statusClass(p.status)}">${escapeHtml(p.status)}</span></td><td>${escapeHtml(fmtNum(p.durationMs, 'ms', 0))}</td><td>${escapeHtml(p.summary)}${p.failureReason ? ` — <strong>${escapeHtml(p.failureReason)}</strong>` : ''}</td></tr>`)
+    .map(
+      (p) =>
+        `<tr><td>${escapeHtml(p.index)}</td><td><code>${escapeHtml(p.id)}</code> · ${escapeHtml(p.titleRu)}</td><td><span class="badge ${statusClass(p.status)}">${escapeHtml(p.status)}</span></td><td>${escapeHtml(fmtNum(p.durationMs, 'ms', 0))}</td><td>${escapeHtml(p.summary)}${p.failureReason ? ` — <strong>${escapeHtml(p.failureReason)}</strong>` : ''}</td></tr>`
+    )
     .join('\n');
 
   const presetRows = report.presetBenchmarks
-    .map((b) => `<tr><td><strong>${escapeHtml(b.presetId)}</strong><br><span class="muted">${escapeHtml(b.labelRu)}</span></td><td><span class="badge ${statusClass(b.status)}">${escapeHtml(b.status)}</span></td><td>${escapeHtml(b.textureReadiness)} (req ${escapeHtml(b.expectedPbrTier)} / act ${escapeHtml(b.activePbrTier)}, ${escapeHtml(fmtNum(b.textureWaitMs, 'ms', 0))})</td><td>${escapeHtml(fmtNum(b.avgFps, 'fps', 0))} / ${escapeHtml(fmtNum(b.minFps, 'fps', 0))}</td><td>${escapeHtml(fmtNum(b.avgFrameTimeMs, 'ms', 1))} (P95: ${escapeHtml(fmtNum(b.p95FrameTimeMs, 'ms', 1))})</td><td>${escapeHtml(fmtNum(b.threeUpdateTimeMs, 'ms', 2))}</td><td>${escapeHtml(fmtNum(b.drawCalls, '', 0))} / ${escapeHtml(fmtNum(b.particleCount, '', 0))}</td><td>CPU: ${escapeHtml(fmtNum(b.cpuLoadPercent, '%', 0))} · GPU: ${escapeHtml(fmtNum(b.gpuLoadPercent, '%', 0))}</td><td>${escapeHtml(b.sampleCount)} (${escapeHtml(b.renderedFrameDelta)} frames)</td></tr>`)
+    .map(
+      (b) =>
+        `<tr><td><strong>${escapeHtml(b.presetId)}</strong><br><span class="muted">${escapeHtml(b.labelRu)}</span></td><td><span class="badge ${statusClass(b.status)}">${escapeHtml(b.status)}</span></td><td>${escapeHtml(b.textureReadiness)} (req ${escapeHtml(b.expectedPbrTier)} / act ${escapeHtml(b.activePbrTier)}, ${escapeHtml(fmtNum(b.textureWaitMs, 'ms', 0))})</td><td>${escapeHtml(fmtNum(b.avgFps, 'fps', 0))} / ${escapeHtml(fmtNum(b.minFps, 'fps', 0))}</td><td>${escapeHtml(fmtNum(b.avgFrameTimeMs, 'ms', 1))} (P95: ${escapeHtml(fmtNum(b.p95FrameTimeMs, 'ms', 1))})</td><td>${escapeHtml(fmtNum(b.threeUpdateTimeMs, 'ms', 2))}</td><td>${escapeHtml(fmtNum(b.drawCalls, '', 0))} / ${escapeHtml(fmtNum(b.particleCount, '', 0))}</td><td>CPU: ${escapeHtml(fmtNum(b.cpuLoadPercent, '%', 0))} · GPU: ${escapeHtml(fmtNum(b.gpuLoadPercent, '%', 0))}</td><td>${escapeHtml(b.sampleCount)} (${escapeHtml(b.renderedFrameDelta)} frames)</td></tr>`
+    )
     .join('\n');
 
   const aaRows = report.aaVerifications
-    .map((a) => `<tr><td><strong>${escapeHtml(a.presetId)}</strong></td><td><span class="badge ${statusClass(a.status)}">${escapeHtml(a.status)}</span></td><td>${escapeHtml(a.requestedColorBufferPrecision)} → ${escapeHtml(a.effectiveColorBufferPrecision)} (RT1=${escapeHtml(a.renderTarget1TextureType ?? 'N/A')}, RT2=${escapeHtml(a.renderTarget2TextureType ?? 'N/A')})</td><td>req ${escapeHtml(a.requestedMsaaSamples)}x → exp ${escapeHtml(a.expectedResolvedMsaa)}x (eff=${escapeHtml(a.runtimeEffectiveMsaa ?? 'N/A')}x, RT1=${escapeHtml(a.renderTarget1Samples ?? 'N/A')}x, RT2=${escapeHtml(a.renderTarget2Samples ?? 'N/A')}x)</td><td>req ${escapeHtml(a.requestedFxaaEnabled)} → exp ${escapeHtml(a.expectedFxaaEnabled)} (live=${escapeHtml(a.actualFxaaPassEnabled ?? 'N/A')})</td><td>clamped=${escapeHtml(a.hardwareClampedMsaa)} · zeroAA=${escapeHtml(a.zeroMsaaAndFxaaDisabled)}${a.reason ? ` · ${escapeHtml(a.reason)}` : ''}</td></tr>`)
+    .map(
+      (a) =>
+        `<tr><td><strong>${escapeHtml(a.presetId)}</strong></td><td><span class="badge ${statusClass(a.status)}">${escapeHtml(a.status)}</span></td><td>${escapeHtml(a.requestedColorBufferPrecision)} → ${escapeHtml(a.effectiveColorBufferPrecision)} (RT1=${escapeHtml(a.renderTarget1TextureType ?? 'N/A')}, RT2=${escapeHtml(a.renderTarget2TextureType ?? 'N/A')})</td><td>req ${escapeHtml(a.requestedMsaaSamples)}x → exp ${escapeHtml(a.expectedResolvedMsaa)}x (eff=${escapeHtml(a.runtimeEffectiveMsaa ?? 'N/A')}x, RT1=${escapeHtml(a.renderTarget1Samples ?? 'N/A')}x, RT2=${escapeHtml(a.renderTarget2Samples ?? 'N/A')}x)</td><td>req ${escapeHtml(a.requestedFxaaEnabled)} → exp ${escapeHtml(a.expectedFxaaEnabled)} (live=${escapeHtml(a.actualFxaaPassEnabled ?? 'N/A')})</td><td>clamped=${escapeHtml(a.hardwareClampedMsaa)} · zeroAA=${escapeHtml(a.zeroMsaaAndFxaaDisabled)}${a.reason ? ` · ${escapeHtml(a.reason)}` : ''}</td></tr>`
+    )
     .join('\n');
 
   const stageCards = report.lightingStages
     .map((s) => {
-      const imgBlock = s.screenshotDataUrl && isValidReportPngDataUri(s.screenshotDataUrl)
-        ? `<img class="stage-img" src="${s.screenshotDataUrl}" alt="${escapeHtml(s.labelRu)}" />`
-        : `<div class="no-img">Снимок недоступен (${escapeHtml(s.reason || 'SKIPPED')})</div>`;
+      const imgBlock =
+        s.screenshotDataUrl && isValidReportPngDataUri(s.screenshotDataUrl)
+          ? `<img class="stage-img" src="${s.screenshotDataUrl}" alt="${escapeHtml(s.labelRu)}" />`
+          : `<div class="no-img">Снимок недоступен (${escapeHtml(s.reason || 'SKIPPED')})</div>`;
       const pbrRows = s.pbrAudit
-        .map((m) => `<tr><td><code>${escapeHtml(m.name)}</code></td><td>${escapeHtml(fmtNum(m.metalness, '', 2))}</td><td>${escapeHtml(fmtNum(m.roughness, '', 3))}</td><td>${escapeHtml(fmtNum(m.envMapIntensity, '', 2))}</td><td>map=${escapeHtml(m.hasMap)} norm=${escapeHtml(m.hasNormalMap)} rough=${escapeHtml(m.hasRoughnessMap)} ao=${escapeHtml(m.hasAoMap)}</td></tr>`)
+        .map(
+          (m) =>
+            `<tr><td><code>${escapeHtml(m.name)}</code></td><td>${escapeHtml(fmtNum(m.metalness, '', 2))}</td><td>${escapeHtml(fmtNum(m.roughness, '', 3))}</td><td>${escapeHtml(fmtNum(m.envMapIntensity, '', 2))}</td><td>map=${escapeHtml(m.hasMap)} norm=${escapeHtml(m.hasNormalMap)} rough=${escapeHtml(m.hasRoughnessMap)} ao=${escapeHtml(m.hasAoMap)}</td></tr>`
+        )
         .join('');
       return `<div class="stage-card"><div class="stage-hdr"><div><strong>${escapeHtml(s.index)}. ${escapeHtml(s.labelRu)}</strong> (<code>${escapeHtml(s.stageId)}</code>)</div><span class="badge ${statusClass(s.status)}">${escapeHtml(s.status)}</span></div><div class="stage-meta">Mode: <code>${escapeHtml(s.diagnosticMode)}</code> · Grayscale: ${escapeHtml(s.grayscaleEnabled)} · Checkpoints A/B/C: ${escapeHtml(s.checkpointAPassed)}/${escapeHtml(s.checkpointBPassed)}/${escapeHtml(s.checkpointCPassed)} · Drift: ${escapeHtml(s.configDriftDetected)} · Buffer: ${escapeHtml(s.drawingBufferWidth ?? 0)}x${escapeHtml(s.drawingBufferHeight ?? 0)} · Env: ${escapeHtml(s.hasSceneEnvironment ?? 'N/A')} · Bloom: ${escapeHtml(s.bloomPassEnabled ?? 'N/A')} (${escapeHtml(fmtNum(s.bloomPassStrength, '', 2))})</div>${s.reason ? `<div class="stage-reason">${escapeHtml(s.reason)}</div>` : ''}${imgBlock}${pbrRows ? `<table class="sub-table"><thead><tr><th>Материал</th><th>Metal</th><th>Rough</th><th>EnvMap</th><th>Карты</th></tr></thead><tbody>${pbrRows}</tbody></table>` : ''}</div>`;
     })
     .join('\n');
 
   const restorationRows = report.restorationSteps
-    .map((r) => `<tr><td><code>${escapeHtml(r.stepId)}</code></td><td>${escapeHtml(r.titleRu)}</td><td><span class="badge ${statusClass(r.status)}">${escapeHtml(r.status)}</span></td><td>${escapeHtml(r.detail)}${r.errors.length ? ` · Ошибки: ${escapeHtml(r.errors.join('; '))}` : ''}</td></tr>`)
+    .map(
+      (r) =>
+        `<tr><td><code>${escapeHtml(r.stepId)}</code></td><td>${escapeHtml(r.titleRu)}</td><td><span class="badge ${statusClass(r.status)}">${escapeHtml(r.status)}</span></td><td>${escapeHtml(r.detail)}${r.errors.length ? ` · Ошибки: ${escapeHtml(r.errors.join('; '))}` : ''}</td></tr>`
+    )
     .join('\n');
 
   return `<!DOCTYPE html>
@@ -257,9 +212,9 @@ export function renderUnifiedGpuDiagnosticHtmlReport(report: UnifiedWindowsGpuDi
   <div class="grid-2">
     <div class="card">
       <h3>Среда выполнения Windows / Electron</h3>
-      <div>Версия A.R.C.: <code>${escapeHtml(rt.appVersion)}</code> (${escapeHtml(rt.buildCommit)} · ${escapeHtml(rt.buildCommitSource)})</div>
-      <div>ОС: <code>${escapeHtml(rt.platform)} / ${escapeHtml(rt.osRelease)} (${escapeHtml(rt.arch)})</code></div>
-      <div>Electron: <code>${escapeHtml(rt.electronVersion)}</code> · Chromium: <code>${escapeHtml(rt.chromeVersion)}</code> · Node: <code>${escapeHtml(rt.nodeVersion)}</code></div>
+      <div>Версия A.R.C.: <code>${fmtOptMeta(rt.appVersion)}</code> (${escapeHtml(rt.buildCommit)} · ${escapeHtml(rt.buildCommitSource)})</div>
+      <div>ОС: <code>${fmtOptMeta(rt.platform)} / ${fmtOptMeta(rt.osRelease)} (${fmtOptMeta(rt.arch)})</code></div>
+      <div>Electron: <code>${fmtOptMeta(rt.electronVersion)}</code> · Chromium: <code>${fmtOptMeta(rt.chromeVersion)}</code> · Node: <code>${fmtOptMeta(rt.nodeVersion)}</code></div>
       <div>WebGL2: <code>${escapeHtml(rt.webglState)}</code> · Bridges: <code>audit=${escapeHtml(rt.gpuAuditBridgeReady)} / port=${escapeHtml(rt.validationPortReady)}</code> · RenderGate: <code>${escapeHtml(rt.renderGateFramesVerified)} (+${escapeHtml(rt.completedFramesDelta)} кадр.)</code></div>
     </div>
     <div class="card">
@@ -280,4 +235,3 @@ export function renderUnifiedGpuDiagnosticHtmlReport(report: UnifiedWindowsGpuDi
 </body>
 </html>`;
 }
-

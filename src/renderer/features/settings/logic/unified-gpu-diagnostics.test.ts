@@ -194,7 +194,7 @@ describe('ARC-068 Unified Windows GPU Validation & Exportable Diagnostics', () =
       failureReason: null, startedAtIso: new Date().toISOString(), completedAtIso: new Date().toISOString(), durationMs: 10,
     }));
     const benchmarks = createInitialPresetBenchmarks().map((b) => ({
-      ...b, status: 'PASS' as const, avgFps: 60, minFps: 55, avgFrameTimeMs: 16.6, p95FrameTimeMs: 18.0, sampleCount: 24,
+      ...b, status: 'PASS' as const, textureReadiness: 'READY' as const, avgFps: 60, minFps: 55, avgFrameTimeMs: 16.6, p95FrameTimeMs: 18.0, sampleCount: 24,
     }));
     const aa = createInitialAaVerifications().map((a) => ({ ...a, status: 'PASS' as const, invariantsPassed: true }));
     const lighting = createInitialLightingStages().map((s) => ({ ...s, status: 'PASS' as const }));
@@ -281,6 +281,8 @@ describe('ARC-068 Unified Windows GPU Validation & Exportable Diagnostics', () =
     let activeTier: 512 | 1024 | 2048 = 1024;
     let gateCount = 0;
     let isolationActive = false;
+    let currentStageMode: 'production' | 'neutral-combined' | 'neutral-direct-only' | 'pmrem-only' = 'production';
+    let currentGrayscale = false;
 
     const bridgeToken = registerReactorGpuAuditBridge({
       vendor: caps.vendor, renderer: caps.rendererName, powerPreference: 'high-performance', capabilities: caps,
@@ -319,20 +321,33 @@ describe('ARC-068 Unified Windows GPU Validation & Exportable Diagnostics', () =
       getExpectedPbrTier: (res) => (res <= 512 ? 512 : res <= 1024 ? 1024 : 2048),
       enterValidationSession: () => {
         isolationActive = true;
+        currentStageMode = 'production';
+        currentGrayscale = false;
         return { activeView: 'default', bloomOverride: null, neutralStudioEnabled: false, swatchesVisible: false, diagnosticMode: 'production', grayscaleEnabled: false };
       },
-      applyValidationStageMode: () => {},
+      applyValidationStageMode: (mode, grayscale) => {
+        currentStageMode = mode;
+        currentGrayscale = grayscale;
+      },
       captureValidationSnapshot: () => ({
-        ok: true, screenshotDataUrl: VALID_1X1_PNG_DATA_URI, failureReason: null, diagnosticMode: 'production',
-        grayscaleEnabled: false, bloomPassEnabled: true, bloomPassStrength: 0.7,
+        ok: true, screenshotDataUrl: VALID_1X1_PNG_DATA_URI, failureReason: null, diagnosticMode: currentStageMode,
+        grayscaleEnabled: currentGrayscale,
+        bloomPassEnabled: currentStageMode === 'production',
+        bloomPassStrength: currentStageMode === 'production' ? 0.7 : 0,
         canvasInfo: { cssWidth: 1920, cssHeight: 1080, drawingBufferWidth: 1920, drawingBufferHeight: 1080, windowDpr: 1, rendererPixelRatio: 1, effectiveDpr: 1, effectiveRenderScale: 1 },
         sceneStats: {
           rendererRender: { sceneCalls: 42, sceneTriangles: 16000, scenePoints: 500, sceneLines: 0, composerTotalCalls: 50, composerTotalTriangles: 16012 },
           totalMeshes: 30, instancedMeshes: 4, totalInstances: 64, pointLights: 4,
-          lights: { directionalTotal: 2, directionalActive: 2, hemisphereTotal: 1, hemisphereActive: 1, spotTotal: 2, spotActive: 2, pointTotal: 4, pointActive: 4, rectAreaTotal: 0, rectAreaActive: 0 },
+          lights: {
+            directionalTotal: 2, directionalActive: currentStageMode === 'pmrem-only' ? 0 : 2,
+            hemisphereTotal: 1, hemisphereActive: currentStageMode === 'pmrem-only' ? 0 : 1,
+            spotTotal: 2, spotActive: currentStageMode === 'pmrem-only' ? 0 : 2,
+            pointTotal: 4, pointActive: currentStageMode === 'production' ? 4 : 0,
+            rectAreaTotal: 0, rectAreaActive: 0,
+          },
           rendererMemory: { geometries: 20, textures: 18 },
           textureStats: { activeTier, cachedTiers: [512, 1024, 2048], hybridAssetsUsed: true },
-          hasSceneEnvironment: true, pbrAudit: pbrMaterials,
+          hasSceneEnvironment: currentStageMode !== 'neutral-direct-only', pbrAudit: pbrMaterials,
         },
       }),
       exitValidationSession: () => { isolationActive = false; return { ok: true, errors: [] }; },
@@ -346,7 +361,12 @@ describe('ARC-068 Unified Windows GPU Validation & Exportable Diagnostics', () =
     }, 5);
 
     try {
-      const report = await runUnifiedGpuDiagnostics({ presetSettleFrames: 1, presetSampleFrames: 2, lightingSettleFrames: 1 });
+      const report = await runUnifiedGpuDiagnostics({
+        presetPostPbrFrames: 1,
+        presetStabilizationMs: 5,
+        presetMeasurementMs: 15,
+        lightingSettleFrames: 1,
+      });
       expect(report).not.toBeNull();
       expect(report?.overallStatus).toBe('PASS');
       expect(report?.runState).toBe('completed');

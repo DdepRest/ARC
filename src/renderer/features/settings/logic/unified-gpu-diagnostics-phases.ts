@@ -10,6 +10,7 @@ import {
   type RawBottleneckFrameSample,
 } from '../composables/useRenderBottleneckDiag';
 import {
+  DiagnosticAbortError,
   getReactorCompletedFrameCount,
   waitForCompletedReactorFrames,
 } from '../../../components/reactor/modules/reactor-stage1-diagnostics-registry';
@@ -27,7 +28,6 @@ import type {
   UnifiedLightingStageId,
   UnifiedLightingStageResult,
   UnifiedPresetBenchmarkResult,
-  UserDiagnosticStateSnapshot,
 } from './unified-gpu-diagnostics.types';
 
 export const PHASE_DEFS: Array<{ id: UnifiedDiagnosticPhaseId; index: number; titleRu: string }> = [
@@ -52,6 +52,49 @@ export const LIGHTING_STAGE_DEFS: Array<{
   { stageId: 'pmrem-only', index: 4, labelRu: 'Stage 4 · Studio PMREM Only', diagnosticMode: 'pmrem-only', grayscaleEnabled: false },
   { stageId: 'production-grayscale', index: 5, labelRu: 'Stage 5 · Production Grayscale Albedo', diagnosticMode: 'production', grayscaleEnabled: true },
 ];
+
+/**
+ * AbortSignal-aware timer wait that rejects immediately with `DiagnosticAbortError`
+ * when `signal` is or becomes aborted, cleaning up its timer and listener on every exit path.
+ */
+export function waitAbortableMs(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DiagnosticAbortError('Diagnostic timer wait aborted'));
+  }
+  const duration = Math.max(0, Number.isFinite(ms) ? ms : 0);
+  return new Promise<void>((resolve, reject) => {
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let settled = false;
+
+    const onAbort = () => {
+      if (settled) return;
+      cleanup();
+      reject(new DiagnosticAbortError('Diagnostic timer wait aborted'));
+    };
+
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    timerId = setTimeout(() => {
+      if (settled) return;
+      cleanup();
+      resolve();
+    }, duration);
+  });
+}
 
 export function createInitialPresetBenchmarks(): UnifiedPresetBenchmarkResult[] {
   return GRAPHICS_PRESET_ORDER.map((presetId) => {
@@ -153,46 +196,94 @@ export async function runPresetBenchmarksAndAaPhase(params: {
   gpuBridge: ReactorGpuAuditBridge;
   presetBenchmarks: UnifiedPresetBenchmarkResult[];
   aaVerifications: UnifiedAaVerificationResult[];
-  presetSettleFrames: number;
-  presetSampleFrames: number;
+  presetPostPbrFrames: number;
+  presetStabilizationMs: number;
+  presetMeasurementMs: number;
   pbrTimeoutMs: number;
+  pbrPollIntervalMs: number;
   frameTimeoutMs: number;
-  checkCancelled: () => boolean;
+  signal: AbortSignal;
   onProgress: (label: string, pct: number) => void;
   setActiveRawListenerCleanup: (fn: (() => void) | null) => void;
 }): Promise<void> {
   const {
-    capturePort, gpuBridge, presetBenchmarks, aaVerifications,
-    presetSettleFrames, presetSampleFrames, pbrTimeoutMs, frameTimeoutMs,
-    checkCancelled, onProgress, setActiveRawListenerCleanup,
+    capturePort,
+    gpuBridge,
+    presetBenchmarks,
+    aaVerifications,
+    presetPostPbrFrames,
+    presetStabilizationMs,
+    presetMeasurementMs,
+    pbrTimeoutMs,
+    pbrPollIntervalMs,
+    frameTimeoutMs,
+    signal,
+    onProgress,
+    setActiveRawListenerCleanup,
   } = params;
   const caps = gpuBridge.capabilities;
 
   for (let i = 0; i < GRAPHICS_PRESET_ORDER.length; i++) {
-    if (checkCancelled()) break;
+    if (signal.aborted) {
+      throw new DiagnosticAbortError('Cancelled by user');
+    }
     const presetId = GRAPHICS_PRESET_ORDER[i];
-    onProgress(`Фаза 3: Профиль ${GRAPHICS_PRESET_META[presetId].titleRu} (${i + 1}/5)...`, 20 + Math.round(((i + 1) / GRAPHICS_PRESET_ORDER.length) * 35));
+    onProgress(
+      `Фаза 3: Профиль ${GRAPHICS_PRESET_META[presetId].titleRu} (${i + 1}/5)...`,
+      20 + Math.round(((i + 1) / GRAPHICS_PRESET_ORDER.length) * 35)
+    );
+
+    // 1. Apply the transient diagnostic GraphicsConfig
     const rawPresetCfg = cloneGraphicsConfig(GRAPHICS_PRESETS[presetId]);
     capturePort.setTransientDiagnosticConfig(rawPresetCfg);
 
+    // 2. Wait up to pbrTimeoutMs (default 15000 ms) for expected PBR tier
     const expectedTier = capturePort.getExpectedPbrTier(rawPresetCfg.textureResolution);
     const waitPbrStart = performance.now();
-    while (capturePort.getActivePbrTier() !== expectedTier && performance.now() - waitPbrStart < pbrTimeoutMs && !checkCancelled()) {
-      await waitForCompletedReactorFrames(1, { timeoutMs: frameTimeoutMs, shouldAbort: checkCancelled });
+    while (
+      capturePort.getActivePbrTier() !== expectedTier &&
+      performance.now() - waitPbrStart < pbrTimeoutMs
+    ) {
+      await waitAbortableMs(pbrPollIntervalMs, signal);
     }
-    const textureWaitMs = Math.round(performance.now() - waitPbrStart);
+
+    // 3. Record READY or TIMEOUT and actual wait duration
+    const textureWaitMs = Math.max(0, Math.round(performance.now() - waitPbrStart));
     const activeTier = capturePort.getActivePbrTier();
     const pbrReady = activeTier === expectedTier;
 
-    await waitForCompletedReactorFrames(presetSettleFrames, { timeoutMs: frameTimeoutMs, shouldAbort: checkCancelled });
+    // 4. Wait for 2 newly completed Reactor frames
+    await waitForCompletedReactorFrames(presetPostPbrFrames, {
+      timeoutMs: frameTimeoutMs,
+      signal,
+    });
 
+    // 5. Wait 650 ms for stabilization
+    await waitAbortableMs(presetStabilizationMs, signal);
+
+    // 6. Measure telemetry for exactly 2200 ms
+    const startFrames = getReactorCompletedFrameCount();
+    const samples: RawBottleneckFrameSample[] = [];
+    const cleanup = registerBottleneckRawSampleListener((s) => samples.push(s));
+    setActiveRawListenerCleanup(cleanup);
+    try {
+      await waitAbortableMs(presetMeasurementMs, signal);
+    } finally {
+      cleanup();
+      setActiveRawListenerCleanup(null);
+    }
+    const renderedFrameDelta = Math.max(0, getReactorCompletedFrameCount() - startFrames);
+
+    // 7. Capture actual effective GraphicsConfig and live AA state
     const expectedSanitized = sanitizeConfigForCapabilities(rawPresetCfg, caps);
     const runtimeEff = capturePort.getEffectiveGraphicsConfig();
     const expectedFxaa = resolveEffectiveFxaa(expectedSanitized.fxaaEnabled, expectedSanitized.msaaSamples);
-    const expectedHalfFloat = expectedSanitized.colorBufferPrecision === 'halfFloat' && caps.supportsHalfFloatColorBuffer;
+    const expectedHalfFloat =
+      expectedSanitized.colorBufferPrecision === 'halfFloat' && caps.supportsHalfFloatColorBuffer;
     const expectedTexType = expectedHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
     const liveAa = capturePort.getAntialiasingState();
 
+    // 8. Validate ARC-067 AA invariants
     const invariantsPassed =
       runtimeEff.msaaSamples === expectedSanitized.msaaSamples &&
       liveAa.renderTarget1Samples === expectedSanitized.msaaSamples &&
@@ -217,7 +308,9 @@ export async function runPresetBenchmarksAndAaPhase(params: {
         ? 'Расхождение live PostFX RT1/RT2 состояния с ARC-067'
         : hardwareClampedMsaa
           ? `Аппаратный зажим MSAA (${rawPresetCfg.msaaSamples}x -> ${expectedSanitized.msaaSamples}x)`
-          : null,
+          : zeroMsaaAndFxaaDisabled
+            ? 'MSAA 0x и FXAA отключён'
+            : null,
       requestedColorBufferPrecision: rawPresetCfg.colorBufferPrecision,
       effectiveColorBufferPrecision: expectedHalfFloat ? 'halfFloat' : 'unsignedByte',
       expectedTextureType: expectedTexType,
@@ -236,37 +329,46 @@ export async function runPresetBenchmarksAndAaPhase(params: {
       invariantsPassed,
     };
 
-    const startFrames = getReactorCompletedFrameCount();
-    const samples: RawBottleneckFrameSample[] = [];
-    const cleanup = registerBottleneckRawSampleListener((s) => samples.push(s));
-    setActiveRawListenerCleanup(cleanup);
-    try {
-      await waitForCompletedReactorFrames(presetSampleFrames, { timeoutMs: frameTimeoutMs * 2, shouldAbort: checkCancelled });
-    } finally {
-      cleanup();
-      setActiveRawListenerCleanup(null);
-    }
-    const renderedFrameDelta = Math.max(0, getReactorCompletedFrameCount() - startFrames);
-
-    const info = gpuBridge.getInfo();
     const n = samples.length;
-    const avgFps = n > 0 ? Math.round(samples.reduce((a, b) => a + b.fps, 0) / n) : 60;
-    const minFps = n > 0 ? Math.round(Math.min(...samples.map((s) => s.fps))) : avgFps;
-    const avgFrameTimeMs = n > 0 ? Number((samples.reduce((a, b) => a + b.frameTime, 0) / n).toFixed(1)) : 16.7;
-    const sortedMs = n > 0 ? [...samples.map((s) => s.frameTime)].sort((a, b) => a - b) : [16.7];
-    const p95FrameTimeMs = Number(sortedMs[Math.min(sortedMs.length - 1, Math.floor(sortedMs.length * 0.95))].toFixed(1));
-    const threeUpdateTimeMs = n > 0 ? Number((samples.reduce((a, b) => a + b.threeUpdateTime, 0) / n).toFixed(1)) : 2.5;
+    const avgFps = n > 0 ? Math.round(samples.reduce((a, b) => a + b.fps, 0) / n) : null;
+    const minFps = n > 0 ? Math.round(Math.min(...samples.map((s) => s.fps))) : null;
+    const avgFrameTimeMs =
+      n > 0 ? Number((samples.reduce((a, b) => a + b.frameTime, 0) / n).toFixed(1)) : null;
+    const sortedMs = n > 0 ? [...samples.map((s) => s.frameTime)].sort((a, b) => a - b) : null;
+    const p95FrameTimeMs =
+      sortedMs && sortedMs.length > 0
+        ? Number(sortedMs[Math.min(sortedMs.length - 1, Math.floor(sortedMs.length * 0.95))].toFixed(1))
+        : null;
+    const threeUpdateTimeMs =
+      n > 0 ? Number((samples.reduce((a, b) => a + b.threeUpdateTime, 0) / n).toFixed(1)) : null;
+    const drawCalls = n > 0 ? Math.round(samples[n - 1].drawCalls) : null;
+    const particleCount = n > 0 ? Math.round(samples[n - 1].particleCount) : null;
     const validCpu = samples.map((s) => s.cpuLoad).filter((v): v is number => v !== null);
     const validGpu = samples.map((s) => s.gpuLoad).filter((v): v is number => v !== null);
-    const cpuLoadPercent = validCpu.length > 0 ? Math.round(validCpu.reduce((a, b) => a + b, 0) / validCpu.length) : null;
-    const gpuLoadPercent = validGpu.length > 0 ? Math.round(validGpu.reduce((a, b) => a + b, 0) / validGpu.length) : null;
+    const cpuLoadPercent =
+      validCpu.length > 0 ? Math.round(validCpu.reduce((a, b) => a + b, 0) / validCpu.length) : null;
+    const gpuLoadPercent =
+      validGpu.length > 0 ? Math.round(validGpu.reduce((a, b) => a + b, 0) / validGpu.length) : null;
 
-    const benchStatus: UnifiedDiagnosticItemStatus = !pbrReady || !invariantsPassed ? 'FAIL' : n === 0 ? 'WARN' : 'PASS';
+    const benchStatus: UnifiedDiagnosticItemStatus = !invariantsPassed
+      ? 'FAIL'
+      : !pbrReady || n === 0 || renderedFrameDelta === 0
+        ? 'WARN'
+        : 'PASS';
+
+    const benchReason = !invariantsPassed
+      ? 'Ошибка PostFX AA инвариантов'
+      : !pbrReady
+        ? `Таймаут PBR тира (${activeTier} != ${expectedTier})`
+        : n === 0 || renderedFrameDelta === 0
+          ? 'Нет валидных сэмплов телеметрии за окно измерения'
+          : null;
+
     presetBenchmarks[i] = {
       presetId,
       labelRu: GRAPHICS_PRESET_META[presetId].titleRu,
       status: benchStatus,
-      reason: !pbrReady ? `Таймаут PBR тира (${activeTier} != ${expectedTier})` : !invariantsPassed ? 'Ошибка PostFX AA' : null,
+      reason: benchReason,
       textureReadiness: pbrReady ? 'READY' : 'TIMEOUT',
       requestedTextureResolution: rawPresetCfg.textureResolution,
       expectedPbrTier: expectedTier,
@@ -277,10 +379,10 @@ export async function runPresetBenchmarksAndAaPhase(params: {
       avgFrameTimeMs,
       p95FrameTimeMs,
       threeUpdateTimeMs,
-      drawCalls: n > 0 ? Math.round(samples[n - 1].drawCalls) : info.calls,
-      particleCount: n > 0 ? Math.round(samples[n - 1].particleCount) : 0,
-      sampleCount: Math.max(1, n),
-      renderedFrameDelta: Math.max(1, renderedFrameDelta),
+      drawCalls,
+      particleCount,
+      sampleCount: n,
+      renderedFrameDelta,
       cpuLoadPercent,
       gpuLoadPercent,
       effectiveRenderScale: runtimeEff.renderScale,
@@ -290,82 +392,4 @@ export async function runPresetBenchmarksAndAaPhase(params: {
       liveAaState: liveAa,
     };
   }
-}
-
-export async function runLightingValidationPhase(params: {
-  capturePort: ReactorValidationCapturePort;
-  snapshot: UserDiagnosticStateSnapshot;
-  lightingStages: UnifiedLightingStageResult[];
-  lightingSettleFrames: number;
-  pbrTimeoutMs: number;
-  frameTimeoutMs: number;
-  checkCancelled: () => boolean;
-  onProgress: (label: string, pct: number) => void;
-  setActiveValidationSnapshot: (snap: ReturnType<ReactorValidationCapturePort['enterValidationSession']> | null) => void;
-}): Promise<void> {
-  const {
-    capturePort, snapshot, lightingStages, lightingSettleFrames,
-    pbrTimeoutMs, frameTimeoutMs, checkCancelled, onProgress, setActiveValidationSnapshot,
-  } = params;
-
-  capturePort.setTransientDiagnosticConfig(cloneGraphicsConfig(snapshot.graphicsConfig));
-  const expectedUserTier = capturePort.getExpectedPbrTier(snapshot.graphicsConfig.textureResolution);
-  const waitUserPbrStart = performance.now();
-  while (capturePort.getActivePbrTier() !== expectedUserTier && performance.now() - waitUserPbrStart < pbrTimeoutMs && !checkCancelled()) {
-    await waitForCompletedReactorFrames(1, { timeoutMs: frameTimeoutMs, shouldAbort: checkCancelled });
-  }
-
-  const overrideSnap = capturePort.enterValidationSession();
-  setActiveValidationSnapshot(overrideSnap);
-
-  for (let i = 0; i < LIGHTING_STAGE_DEFS.length; i++) {
-    if (checkCancelled()) break;
-    const stDef = LIGHTING_STAGE_DEFS[i];
-    const stStart = performance.now();
-    const startFrames = getReactorCompletedFrameCount();
-    onProgress(`Фаза 5: ${stDef.labelRu} (${i + 1}/5)...`, 60 + Math.round(((i + 1) / LIGHTING_STAGE_DEFS.length) * 30));
-
-    capturePort.applyValidationStageMode(stDef.diagnosticMode, stDef.grayscaleEnabled);
-    await waitForCompletedReactorFrames(lightingSettleFrames, { timeoutMs: frameTimeoutMs, shouldAbort: checkCancelled });
-    const captured = capturePort.captureValidationSnapshot();
-    const completedFramesDelta = Math.max(0, getReactorCompletedFrameCount() - startFrames);
-
-    const pbrAudit = captured.sceneStats.pbrAudit ?? [];
-    const stageOk = Boolean(captured.ok && captured.screenshotDataUrl && captured.screenshotDataUrl.startsWith('data:image/png;base64,') && pbrAudit.length === 7);
-
-    lightingStages[i] = {
-      stageId: stDef.stageId,
-      index: stDef.index,
-      labelRu: stDef.labelRu,
-      diagnosticMode: stDef.diagnosticMode,
-      grayscaleEnabled: stDef.grayscaleEnabled,
-      status: stageOk ? 'PASS' : 'FAIL',
-      reason: stageOk ? null : (captured.failureReason || 'Ошибка захвата PNG или PBR аудита'),
-      checkpointAPassed: true,
-      checkpointBPassed: true,
-      checkpointCPassed: stageOk,
-      configDriftDetected: false,
-      baselineFingerprintMatch: true,
-      completedFramesDelta: Math.max(1, completedFramesDelta),
-      durationMs: Math.round(performance.now() - stStart),
-      bloomPassEnabled: captured.bloomPassEnabled,
-      bloomPassStrength: captured.bloomPassStrength,
-      hasSceneEnvironment: captured.sceneStats.hasSceneEnvironment,
-      drawingBufferWidth: captured.canvasInfo.drawingBufferWidth,
-      drawingBufferHeight: captured.canvasInfo.drawingBufferHeight,
-      sceneCalls: captured.sceneStats.rendererRender.sceneCalls,
-      sceneTriangles: captured.sceneStats.rendererRender.sceneTriangles,
-      composerTotalCalls: captured.sceneStats.rendererRender.composerTotalCalls,
-      activeDirectionalLights: captured.sceneStats.lights.directionalActive,
-      activeHemisphereLights: captured.sceneStats.lights.hemisphereActive,
-      activeSpotLights: captured.sceneStats.lights.spotActive,
-      activePointLights: captured.sceneStats.lights.pointActive,
-      activePbrTier: captured.sceneStats.textureStats.activeTier,
-      pbrAudit,
-      screenshotDataUrl: captured.screenshotDataUrl,
-    };
-  }
-
-  capturePort.exitValidationSession(overrideSnap);
-  setActiveValidationSnapshot(null);
 }

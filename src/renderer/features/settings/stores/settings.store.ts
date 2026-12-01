@@ -17,6 +17,46 @@ import {
   type GraphicsConfig
 } from '../logic/graphics-presets';
 
+export type LegacyGraphicsQuality = 'Low' | 'Medium' | 'High';
+export type GraphicsRenderScale = 0.75 | 0.85 | 0.95 | 1.0 | 1.15 | 1.25;
+
+export interface AdaptiveRuntimeState {
+  degradationStep: number;
+  effectiveRenderScale: number;
+  effectiveMsaaSamples: number;
+  effectiveFxaaEnabled: boolean;
+  capabilitiesReady: boolean;
+  maxMsaaSamples: number | null;
+  supportedMsaaTiers: number[] | null;
+  maxAnisotropy: number | null;
+  maxTextureSize: number | null;
+  supportsHalfFloatColorBuffer: boolean | null;
+  gpuFrameTimeMs: number | null;
+  gpuTimerSupported: boolean;
+  gpuName: string;
+  isSoftwareGl: boolean;
+  activeReason: string | null;
+}
+
+export interface DiagnosticStoreRestorationPayload {
+  graphicsPreset: GraphicsPreset;
+  graphicsConfig: GraphicsConfig;
+  hasUserSelectedGraphicsPreset: boolean;
+  graphicsQuality: LegacyGraphicsQuality;
+  renderScale: GraphicsRenderScale;
+  adaptiveRuntimeState: AdaptiveRuntimeState;
+  showcaseActive: boolean;
+  showcaseRemainingSec: number;
+  showcasePreviousTab: TabName | null;
+}
+
+export function cloneAdaptiveRuntimeState(state: AdaptiveRuntimeState): AdaptiveRuntimeState {
+  return {
+    ...state,
+    supportedMsaaTiers: Array.isArray(state.supportedMsaaTiers) ? [...state.supportedMsaaTiers] : null,
+  };
+}
+
 export const useSettingsStore = defineStore('settings', () => {
   const language = ref<'RU' | 'EN'>('RU');
   const darkMode = ref(true);
@@ -197,23 +237,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const activeShowcasePauseTokens = new Set<symbol>();
   let showcaseEmergencyStopGeneration = 0;
 
-  const adaptiveRuntimeState = ref<{
-    degradationStep: number;
-    effectiveRenderScale: number;
-    effectiveMsaaSamples: number;
-    effectiveFxaaEnabled: boolean;
-    capabilitiesReady: boolean;
-    maxMsaaSamples: number | null;
-    supportedMsaaTiers: number[] | null;
-    maxAnisotropy: number | null;
-    maxTextureSize: number | null;
-    supportsHalfFloatColorBuffer: boolean | null;
-    gpuFrameTimeMs: number | null;
-    gpuTimerSupported: boolean;
-    gpuName: string;
-    isSoftwareGl: boolean;
-    activeReason: string | null;
-  }>({
+  const adaptiveRuntimeState = ref<AdaptiveRuntimeState>({
     degradationStep: 0,
     effectiveRenderScale: initialGfx.config.renderScale,
     effectiveMsaaSamples: initialGfx.config.msaaSamples,
@@ -364,6 +388,46 @@ export const useSettingsStore = defineStore('settings', () => {
       }
     }
     return true;
+  }
+
+  function ensureShowcaseTimerTicking() {
+    if (!showcaseActive.value || showcaseTimerId !== null) return;
+    showcaseTimerId = setInterval(() => {
+      if (!showcaseActive.value) {
+        clearShowcaseTimer();
+        return;
+      }
+      if (activeShowcasePauseTokens.size > 0) {
+        return;
+      }
+      if (showcaseRemainingSec.value > 1) {
+        showcaseRemainingSec.value -= 1;
+      } else {
+        requestShowcaseStop({ restorePreviousTab: true });
+      }
+    }, 1000);
+  }
+
+  function restoreDiagnosticStateSnapshot(payload: DiagnosticStoreRestorationPayload): void {
+    isSyncingGraphics = true;
+    try {
+      graphicsPreset.value = payload.graphicsPreset;
+      graphicsConfig.value = cloneGraphicsConfig(payload.graphicsConfig);
+      hasUserSelectedGraphicsPreset.value = Boolean(payload.hasUserSelectedGraphicsPreset);
+      graphicsQuality.value = payload.graphicsQuality;
+      renderScale.value = payload.renderScale;
+      adaptiveRuntimeState.value = cloneAdaptiveRuntimeState(payload.adaptiveRuntimeState);
+      showcaseActive.value = Boolean(payload.showcaseActive);
+      showcaseRemainingSec.value = payload.showcaseActive ? Math.max(0, Number(payload.showcaseRemainingSec || 0)) : 0;
+      showcasePreviousTab.value = payload.showcaseActive ? payload.showcasePreviousTab : null;
+      if (!showcaseActive.value) {
+        clearShowcaseTimer();
+      } else {
+        ensureShowcaseTimerTicking();
+      }
+    } finally {
+      isSyncingGraphics = false;
+    }
   }
 
   // Persistence of Tasks fullscreen mode
@@ -644,24 +708,34 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   });
 
-  watch(graphicsQuality, (newVal, oldVal) => {
-    if (newVal !== oldVal) {
-      if (!isSyncingGraphics && newVal !== presetToLegacyQuality(graphicsPreset.value, graphicsConfig.value)) {
-        const mappedPreset: GraphicsPreset = legacyQualityToPreset(newVal);
-        applyGraphicsPreset(mappedPreset);
+  watch(
+    graphicsQuality,
+    (newVal, oldVal) => {
+      if (isSyncingGraphics) return;
+      if (newVal !== oldVal) {
+        if (newVal !== presetToLegacyQuality(graphicsPreset.value, graphicsConfig.value)) {
+          const mappedPreset: GraphicsPreset = legacyQualityToPreset(newVal);
+          applyGraphicsPreset(mappedPreset);
+        }
+        triggerSyncToast(
+          `Качество графики: ${graphicsPreset.value}`,
+          () => { graphicsQuality.value = oldVal; }
+        );
       }
-      triggerSyncToast(
-        `Качество графики: ${graphicsPreset.value}`,
-        () => { graphicsQuality.value = oldVal; }
-      );
-    }
-  });
+    },
+    { flush: 'sync' }
+  );
 
-  watch(renderScale, (newScale) => {
-    if (!isSyncingGraphics && graphicsConfig.value.renderScale !== newScale) {
-      updateGraphicsParam('renderScale', newScale);
-    }
-  });
+  watch(
+    renderScale,
+    (newScale) => {
+      if (isSyncingGraphics) return;
+      if (graphicsConfig.value.renderScale !== newScale) {
+        updateGraphicsParam('renderScale', newScale);
+      }
+    },
+    { flush: 'sync' }
+  );
 
   // Automatically sync performance settings to Electron's JSON config
   watch([targetFps, disableVsync], () => {
@@ -1187,6 +1261,7 @@ export const useSettingsStore = defineStore('settings', () => {
     updateAdaptiveRuntimeState,
     requestShowcaseStart,
     requestShowcaseStop,
+    restoreDiagnosticStateSnapshot,
     tasksFullscreen,
     vkAudioUrl,
     showMusicWidget,

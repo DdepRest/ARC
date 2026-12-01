@@ -111,6 +111,7 @@ export function useReactor3D(
   let unregisterValidationCapturePort: (() => void) | null = null;
   let unregisterGpuAuditBridge: (() => void) | null = null;
   let cleanupDevDebugBridge: (() => void) | null = null;
+  let devBridgeInitGeneration = 0;
   let stateDriver: { updateFrame: (delta: number) => boolean; triggerPulse: () => void } | null = null;
 
   const clock = new THREE.Clock();
@@ -380,6 +381,7 @@ export function useReactor3D(
     cancelAllPendingReactorFrameWaiters("Reactor disposed");
     qualityWatcherSuppressionCount = 0;
 
+    devBridgeInitGeneration += 1;
     cleanupDevDebugBridge?.();
     cleanupDevDebugBridge = null;
 
@@ -775,6 +777,17 @@ export function useReactor3D(
     const activeQualityManager = qualityManager;
     const activePostfx = postfx;
     const activeTextureRegistry = textureRegistry;
+
+    if (import.meta.env.DEV) {
+      const bridgeGen = ++devBridgeInitGeneration;
+      void import("./modules/reactor-stage1-debug-bridge").then(({ attachStage1DevDebugBridge }) => {
+        if (bridgeGen !== devBridgeInitGeneration || stage1Diagnostics !== activeStage1) {
+          return;
+        }
+        cleanupDevDebugBridge?.();
+        cleanupDevDebugBridge = attachStage1DevDebugBridge(activeStage1);
+      });
+    }
 
     const validationCapturePort: ReactorValidationCapturePort = {
       acquireValidationRenderGate: () => activeStage1.acquireValidationRenderGate(),

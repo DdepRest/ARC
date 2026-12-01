@@ -181,7 +181,8 @@ export interface GraphicsStoreSnapshotSource {
  * effective configuration/parameters. Never substitutes Store config when runtime telemetry is missing.
  */
 export function captureCurrentGraphicsSnapshot(
-  storeSource: GraphicsStoreSnapshotSource
+  storeSource: GraphicsStoreSnapshotSource,
+  gpuBridgeOverride?: ReactorGpuAuditBridge | null
 ): CapturedGraphicsConfigSnapshot {
   const preset = String(storeSource.graphicsPreset ?? 'N/A');
   const qualityTier = String(storeSource.graphicsQuality ?? 'N/A');
@@ -210,10 +211,15 @@ export function captureCurrentGraphicsSnapshot(
   }
 
   try {
+    const devWindowBridge =
+      import.meta.env?.DEV && typeof window !== 'undefined'
+        ? ((window as any).__reactorGpuAudit as ReactorGpuAuditBridge | undefined)
+        : undefined;
     const audit = (
-      getReactorGpuAuditBridge() ??
-      (typeof window !== 'undefined' ? (window as any).__reactorGpuAudit : undefined)
-    ) as ReactorGpuAuditBridge | undefined;
+      gpuBridgeOverride !== undefined
+        ? gpuBridgeOverride
+        : (getReactorGpuAuditBridge() ?? devWindowBridge)
+    ) as ReactorGpuAuditBridge | null | undefined;
 
     if (!audit || typeof audit !== 'object') {
       return failSnapshot('ReactorGpuAuditBridge is not initialized');

@@ -99,13 +99,28 @@ export function getPendingReactorFrameWaiterCount(): number {
   return activeFrameWaiters.size;
 }
 
+export class DiagnosticAbortError extends Error {
+  constructor(message = 'Diagnostic run cancelled') {
+    super(message);
+    this.name = 'DiagnosticAbortError';
+  }
+}
+
+export function isDiagnosticAbortError(err: unknown): err is DiagnosticAbortError {
+  return (
+    err instanceof DiagnosticAbortError ||
+    Boolean(err && typeof err === 'object' && (err as { name?: unknown }).name === 'DiagnosticAbortError')
+  );
+}
+
 /**
  * Waits until `count` NEW Reactor frames have completed after this call is invoked.
  * Never satisfied by previously completed frames.
+ * Rejects immediately with `DiagnosticAbortError` when `signal` is or becomes aborted.
  */
 export function waitForCompletedReactorFrames(
   count: number,
-  options?: { timeoutMs?: number; signal?: AbortSignal; shouldAbort?: () => boolean }
+  options?: { timeoutMs?: number; signal?: AbortSignal }
 ): Promise<number> {
   const requiredDelta = Math.max(1, Math.ceil(Number.isFinite(count) ? count : 1));
   const startCount = completedFrameCount;
@@ -113,8 +128,8 @@ export function waitForCompletedReactorFrames(
   const timeoutMs = options?.timeoutMs ?? 3000;
   const signal = options?.signal;
 
-  if (signal?.aborted || options?.shouldAbort?.()) {
-    return Promise.resolve(completedFrameCount);
+  if (signal?.aborted) {
+    return Promise.reject(new DiagnosticAbortError('Reactor frame wait aborted'));
   }
 
   return new Promise<number>((resolve, reject) => {
@@ -124,7 +139,7 @@ export function waitForCompletedReactorFrames(
     const onAbort = () => {
       if (settled) return;
       cleanup();
-      reject(new Error('Reactor frame wait aborted'));
+      reject(new DiagnosticAbortError('Reactor frame wait aborted'));
     };
 
     const cleanup = () => {

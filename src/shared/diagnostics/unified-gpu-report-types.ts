@@ -55,16 +55,18 @@ export interface UnifiedDiagnosticPhaseResult {
   durationMs: number;
 }
 
+export type UnifiedBuildCommitSource = 'env' | 'git' | 'file' | 'unknown';
+
 export interface UnifiedRuntimeEnvironmentInfo {
-  appVersion: string;
+  appVersion: string | null;
   buildCommit: string;
-  buildCommitSource: string;
-  platform: string;
-  osRelease: string;
-  arch: string;
-  electronVersion: string;
-  chromeVersion: string;
-  nodeVersion: string;
+  buildCommitSource: UnifiedBuildCommitSource;
+  platform: string | null;
+  osRelease: string | null;
+  arch: string | null;
+  electronVersion: string | null;
+  chromeVersion: string | null;
+  nodeVersion: string | null;
   webglState: 'available' | 'lost' | 'unavailable';
   gpuAuditBridgeReady: boolean;
   validationPortReady: boolean;

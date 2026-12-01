@@ -1,0 +1,897 @@
+--- НАЧАЛО БЛОКА ---
+BLOCK: IMPLEMENTATION PLAN
+TASK: ARC-068 — Corrective Pass: Diagnostic Integrity, Transactional Restoration & Validation Accuracy
+MODE: Plan Only — do NOT modify application source files or repository artifacts.
+BASELINE: 54a238d96939df74c6ccab10ad96dbdc250c7154
+ROLE: Senior Coder (Google AI Studio / Gemini, no local terminal)
+
+GOAL
+
+Correct the existing ARC-068 implementation without redesigning its approved architecture.
+
+The corrective pass must guarantee:
+- No unauthorized changes to user interface state or legacy diagnostics.
+- Accurate GPU, preset, AA, lighting and PBR validation.
+- Immediate cancellation of active diagnostic waits.
+- Complete and independently guarded R1–R8 restoration.
+- Strict Main-process HTML report validation and export.
+- No production exposure of DEV diagnostic bridges.
+- No changes to protected Reactor geometry, materials, lighting composition or visual tokens.
+
+Do not redesign the Reactor, replace existing diagnostics architecture, or introduce unrelated refactoring.
+
+1. SHARED REPORT TYPES, VALIDATOR AND HTML RENDERER
+
+Files:
+- src/shared/diagnostics/unified-gpu-report-types.ts
+- src/shared/diagnostics/unified-gpu-report-validator.ts (NEW)
+- src/shared/diagnostics/unified-gpu-report-html.ts
+
+1.1. Runtime metadata
+
+Update optional runtime environment fields to support explicit null values:
+- appVersion
+- platform
+- osRelease
+- arch
+- electronVersion
+- chromeVersion
+- nodeVersion
+
+Use actual RuntimeBuildMetadata types for buildCommit and buildCommitSource.
+
+Missing runtime values must remain null and render as "unavailable". Never fabricate platform, OS, architecture, application version or build metadata.
+
+1.2. Extract strict report validation
+
+Create unified-gpu-report-validator.ts.
+
+Export:
+- isValidReportPngDataUri(value)
+- validateUnifiedGpuReportPayload(payload)
+
+The validator must verify the complete nested report contract, not only top-level properties.
+
+Require exact ordered identifiers:
+
+Phases:
+- phase-1-preflight
+- phase-2-gpu-capabilities
+- phase-3-preset-benchmarks
+- phase-4-aa-verification
+- phase-5-lighting-validation
+- phase-6-restoration
+
+Presets:
+- Eco
+- Balanced
+- HighFidelity
+- Cinematic
+- Ultra
+
+Lighting stages:
+- production
+- neutral-combined
+- neutral-direct-only
+- pmrem-only
+- production-grayscale
+
+Restoration steps:
+- R1 through R8 in exact order.
+
+Validate:
+- Every required field and nested object.
+- Primitive types and literal unions.
+- Finite numbers and nullable finite numbers.
+- Non-negative counts and duration values.
+- String length limits.
+- Array length limits.
+- GPU capability structure.
+- Every PBR audit entry.
+- Screenshot data URLs.
+- Exact identifiers and ordering.
+
+Reject NaN, Infinity, malformed objects, missing fields, additional or reordered identifiers, invalid enums and oversized collections.
+
+1.3. PNG validation and aggregate budget
+
+PNG validation must:
+- Require data:image/png;base64, prefix.
+- Validate Base64 syntax.
+- Enforce a maximum decoded size of 5 MiB per screenshot.
+- Verify the eight-byte PNG signature.
+- Verify IHDR at bytes 12–15.
+- Read big-endian width and height from bytes 16–23.
+- Require width and height greater than zero and no greater than 16384.
+
+Define a shared aggregate screenshot budget:
+- Maximum decoded size per PNG: 5 MiB.
+- Maximum decoded size of all report screenshots combined: 12 MiB.
+- Maximum complete report payload: existing 25 MiB limit.
+
+Reject reports exceeding either the aggregate screenshot budget or the complete payload limit.
+
+Use the same PNG validation implementation in the report validator and Reactor diagnostics snapshot. Do not maintain two independent validation algorithms.
+
+1.4. HTML renderer
+
+Update unified-gpu-report-html.ts:
+- Import and re-export the shared validator functions.
+- Preserve strict CSP.
+- Preserve HTML escaping and path/token sanitization.
+- Render null runtime metadata as "unavailable".
+- Never expose local file paths, internal filesystem locations or secrets.
+- Keep the report entirely self-contained.
+- Do not introduce external scripts, fonts, images, network requests or executable content.
+
+2. MAIN PROCESS EXPORT HARDENING
+
+Files:
+- src/main/services/diagnostics.service.ts
+- src/main/services/diagnostics.service.test.ts
+
+Requirements:
+- HTML export must validate the complete payload through prepareValidatedHtmlReportExport().
+- Main process must generate HTML itself.
+- Use the existing native Electron Save Dialog.
+- Write the validated HTML through the existing Main-process flow.
+- Sanitize caught errors using maskSecrets() and sanitizeDiagnosticText() before returning them.
+- Do not return raw exception messages containing local paths or secrets.
+
+Preserve the existing zero-argument JSON diagnostics export unchanged.
+
+Do not create a second IPC channel or accept renderer-generated HTML or arbitrary renderer file paths.
+
+3. REACTOR RUNTIME, ABORT SIGNAL AND DEV BRIDGE
+
+Files:
+- src/renderer/components/reactor/modules/reactor-diagnostics-snapshot.ts
+- src/renderer/components/reactor/modules/reactor-diagnostics-runtime.ts
+- src/renderer/components/reactor/modules/reactor-stage1-diagnostics-registry.ts
+- src/renderer/components/reactor/modules/reactor-stage1-diagnostics.ts
+- src/renderer/components/reactor/useReactor3D.ts
+- Existing ARC-064 and ARC-065 diagnostics tests.
+
+3.1. PNG snapshot validation
+
+Update isValidPngDataUrl() to use the shared PNG validator.
+
+Do not retain a weaker signature-only validation implementation.
+
+3.2. Runtime GPU bridge
+
+In reactor-diagnostics-runtime.ts:
+- Resolve the GPU bridge through getReactorGpuAuditBridge() first.
+- Allow an explicit GPU bridge override when required by diagnostic capture.
+- Use window.__reactorGpuAudit only as a DEV-only compatibility fallback.
+- Production Checkpoints A/B/C must not depend on window globals.
+
+Preserve existing GraphicsConfig validation and normalization contracts.
+
+3.3. Abortable Reactor frame waiters
+
+In reactor-stage1-diagnostics-registry.ts, export:
+- DiagnosticAbortError
+- isDiagnosticAbortError()
+
+Change waitForCompletedReactorFrames() to accept AbortSignal instead of shouldAbort.
+
+Contract:
+- Reject immediately when the supplied signal is already aborted.
+- Reject immediately when the signal becomes aborted during an active wait.
+- Remove the waiter immediately.
+- Clear its timeout.
+- Remove its abort event listener.
+- Never resolve an aborted wait successfully.
+- Clean up on successful completion, timeout, disposal and cancellation.
+- Preserve the existing requirement that only NEW completed frames after invocation satisfy a waiter.
+
+Do not leave pending timers, listeners or waiters.
+
+3.4. DEV bridge isolation
+
+Remove the static import of reactor-stage1-debug-bridge from reactor-stage1-diagnostics.ts.
+
+Initialize the bridge using a dynamic import strictly inside an explicit import.meta.env.DEV branch in useReactor3D.ts.
+
+Use an initialization generation guard:
+- Increment generation during cleanup.
+- Ignore a dynamic import that resolves after cleanup.
+- Verify that the controller is still the active controller before attaching the bridge.
+- Preserve identity-safe cleanup.
+
+Keep all DEV window assignments behind DEV checks.
+
+Do not modify FpsOverlay.vue, arcGhostTrap.ts or arcLiveDump.ts in this task. Record their existing global-reader behavior as a separate compatibility note; do not broaden ARC-068 into an unrelated migration.
+
+Update the ARC-064 and ARC-065 test harnesses to attach the DEV bridge explicitly where required. Preserve deterministic test setup and cleanup.
+
+4. COMPLETE USER STATE SNAPSHOT AND SILENT RESTORATION
+
+Files:
+- src/renderer/features/settings/stores/settings.store.ts
+- src/renderer/features/settings/logic/unified-gpu-diagnostics.types.ts
+- reactor-quality-manager.ts only if the existing snapshot/restore API cannot preserve the required timer state.
+
+4.1. Expand the diagnostic snapshot
+
+Capture the exact pre-run values of:
+- graphicsPreset
+- graphicsConfig
+- hasUserSelectedGraphicsPreset
+- graphicsQuality
+- renderScale
+- adaptiveRuntimeState
+- raw localStorage values for presetV10, configV10 and userSelectedV10
+- Showcase active state
+- Showcase remaining seconds
+- Showcase previous tab
+- Showcase emergency-stop generation
+- isShowcasePaused
+- QualityManagerStateSnapshot
+- Stage 1 pre-existing manual override state, where not already captured by the validation session API
+- Baseline raw telemetry listener count
+- Baseline pending Reactor frame waiter count
+- Active UI tab and Bottleneck stage for read-only integrity checks
+
+Use the actual existing store types. Do not replace typed state with unnecessary Record<string, any> abstractions.
+
+Distinguish:
+- The pre-run manual override snapshot.
+- The active validation-session token returned by enterValidationSession().
+
+Do not duplicate the same state in two competing restoration mechanisms. If enterValidationSession() already captures the complete pre-existing manual override state, use that as the authoritative source.
+
+4.2. Silent store restoration action
+
+Add a narrow restoreDiagnosticStateSnapshot(payload) action.
+
+It must restore:
+- Graphics preset and configuration.
+- User-selected preset flag.
+- Legacy graphics quality.
+- Render scale.
+- Adaptive runtime state.
+- Showcase state and remaining time.
+
+The action must:
+- Use cloned state where appropriate.
+- Never call persistGraphicsConfig().
+- Never trigger triggerSyncToast().
+- Never initiate unrelated settings synchronization.
+- Preserve existing Showcase pause tokens.
+- Avoid restarting the Showcase countdown while it remains paused.
+- Clear the Showcase timer when Showcase is inactive.
+
+4.3. Watcher suppression correctness
+
+The existing graphicsQuality watcher can emit a toast after a synchronous suppression flag has already been reset.
+
+Fix this race.
+
+For watchers affected by diagnostic restoration:
+- Put the isSyncingGraphics early return before every side effect.
+- Ensure watcher callbacks execute while suppression is active.
+- Use synchronous watcher flushing where appropriate, such as flush: 'sync', or another mechanism that guarantees suppression remains active until callbacks finish.
+- Audit both graphicsQuality and renderScale watchers.
+- Audit other watchers affected by the restored fields.
+- Do not permit delayed persistence, graphics updates or toast notifications caused by restoration.
+
+Add regression tests that fail if any such side effect occurs.
+
+5. PHASE 3/4 BENCHMARKS AND PHASE 5 LIGHTING VALIDATION
+
+Files:
+- src/renderer/features/settings/logic/unified-gpu-diagnostics-phases.ts
+- src/renderer/features/settings/logic/unified-gpu-lighting-phase.ts (NEW)
+- src/renderer/features/settings/logic/unified-gpu-diagnostics-report.ts
+- src/renderer/features/settings/composables/useUnifiedGpuDiagnostics.ts
+
+5.1. Single AbortController
+
+Use one AbortController per diagnostic run.
+
+Pass its signal through all interruptible phases:
+- PBR readiness polling.
+- Reactor frame waits.
+- Stabilization waits.
+- Measurement windows.
+- Lighting-stage waits.
+
+cancelUnifiedGpuDiagnostics() must abort the active controller.
+
+Cancellation must not be classified as a technical exception.
+
+The restoration procedure must never use the cancelled signal. It must execute even after cancellation.
+
+5.2. Exact preset measurement methodology
+
+For each preset, use the following sequence:
+
+1. Apply the transient diagnostic GraphicsConfig.
+2. Wait up to 15000 ms for the expected PBR tier.
+3. Record READY or TIMEOUT and actual wait duration.
+4. Wait for 2 newly completed Reactor frames.
+5. Wait 650 ms for stabilization.
+6. Measure telemetry for exactly 2200 ms.
+7. Capture actual effective GraphicsConfig and live AA state.
+8. Validate ARC-067 AA invariants.
+
+Use AbortSignal-aware waits.
+
+Do not replace the prescribed measurement window with a frame-count-based sampling window.
+
+Telemetry must remain truthful:
+- When no valid samples exist, sampleCount = 0.
+- avgFps, minFps, avgFrameTimeMs, p95FrameTimeMs and threeUpdateTimeMs must be null when unavailable.
+- Use actual renderedFrameDelta.
+- Never fabricate FPS, frame time, CPU or GPU utilization.
+- Do not use Math.max(1, sampleCount) or equivalent synthetic fallbacks.
+
+Status:
+- Failed AA or technical invariants: FAIL.
+- PBR timeout with otherwise valid diagnostics: WARN.
+- No valid samples or zero rendered frames: WARN.
+- Successful PBR readiness and valid measurements: PASS.
+
+PBR timeout must not be converted into a technical failure.
+
+5.3. Phase 2 GPU capability status
+
+Use:
+- Missing WebGL2: FAIL.
+- Software GL: WARN.
+- Missing HalfFloat color-buffer support: WARN.
+- Otherwise: PASS.
+
+Report each warning explicitly. Do not downgrade an actual WebGL2 failure.
+
+5.4. Lighting validation and actual checkpoints
+
+Create unified-gpu-lighting-phase.ts.
+
+Use the existing ARC-065 diagnostic capture mechanisms. Do not modify Reactor geometry, materials or lighting composition.
+
+Before the five stages:
+- Restore the user's saved GraphicsConfig transiently.
+- Wait for its expected PBR tier.
+- Enter the validation session.
+- Register its restoration token immediately.
+- Wait for two new completed Reactor frames.
+- Capture the baseline runtime snapshot.
+
+Baseline must have:
+- Available runtime configuration.
+- A valid configuration fingerprint.
+- Non-zero drawing buffer dimensions.
+- Available GPU bridge through the module-scoped registry.
+
+If baseline telemetry is unavailable:
+- Mark all five lighting stages SKIPPED.
+- Return baselineValid = false.
+- Explicitly mark Phase 5 as FAIL.
+
+Do not derive Phase 5 status merely from the number of PASS stages.
+
+For each lighting stage execute:
+
+Checkpoint A:
+- Capture the current runtime configuration.
+- Verify runtimeConfigAvailable.
+- Verify the configuration fingerprint matches baseline.
+
+Apply the requested existing diagnostic lighting mode and grayscale state.
+
+Wait for two newly completed Reactor frames using the active AbortSignal.
+
+Checkpoint B:
+- Capture current runtime configuration.
+- Verify runtimeConfigAvailable.
+- Verify the configuration fingerprint still matches baseline.
+
+Capture the existing Stage 1 validation snapshot.
+
+Checkpoint C:
+- Capture current runtime configuration again.
+- Verify runtimeConfigAvailable.
+- Verify the fingerprint still matches baseline.
+- Verify WebGL availability.
+- Verify non-zero drawing buffer dimensions.
+- Validate screenshot PNG signature and IHDR dimensions.
+- Verify all seven real PBR material entries.
+
+The exact seven audited material names are:
+- anodizedBlack
+- brushedTitanium
+- darkCeramic
+- darkCarbon
+- copperWinding
+- heatTintedMetal
+- opticGlass
+
+Do not use the unrelated property names chassisMat, glassMat, innerCoreMat, ringMat, runeRingMat, heatMat or symbolMat.
+
+5.5. Lighting invariants
+
+neutral-combined:
+- Bloom disabled.
+- Bloom strength equals zero.
+- Point lights inactive.
+- Scene environment present.
+- At least one directional, hemisphere or spot light active.
+
+neutral-direct-only:
+- Bloom disabled.
+- Bloom strength equals zero.
+- Point lights inactive.
+- Scene environment absent.
+- At least one directional, hemisphere or spot light active.
+
+pmrem-only:
+- Bloom disabled.
+- Bloom strength equals zero.
+- Scene environment present.
+- Directional, hemisphere, spot, point and rect-area lights inactive.
+
+production and production-grayscale:
+- Valid capture.
+- Valid PNG.
+- All seven PBR entries present.
+
+The baseline fingerprint must represent the effective graphics/runtime configuration, not expected lighting-mode changes or volatile per-frame telemetry. Do not redefine it using mutable lighting values.
+
+On any checkpoint, screenshot, PBR or lighting invariant failure:
+- Mark the current stage FAIL.
+- Record actual checkpoint results.
+- Record configDriftDetected and baselineFingerprintMatch accurately.
+- Set an invalid screenshot to null.
+- Mark all remaining stages SKIPPED.
+- Stop the sequence immediately.
+
+5.6. Preset recommendation
+
+Update chooseAdvisoryRecommendedPreset().
+
+A candidate must:
+- Have textureReadiness = READY.
+- Not be FAIL or SKIPPED.
+- Have sampleCount > 0.
+- Have finite avgFps and minFps.
+
+First evaluate the existing ARC thresholds in descending tier order:
+Ultra, Cinematic, HighFidelity, Balanced.
+
+If no tier meets thresholds:
+- Choose the valid candidate with highest avgFps.
+- Break ties by highest minFps.
+- Break remaining ties by GRAPHICS_PRESET_ORDER.
+- Return null if no valid candidate exists.
+
+Never recommend a PBR TIMEOUT or zero-sample preset.
+
+6. TRANSACTIONAL RESTORATION R1–R8
+
+File:
+- src/renderer/features/settings/logic/unified-gpu-diagnostics-restoration.ts (NEW)
+
+Implement a dedicated executeTransactionalRestorationR1ToR8(ctx).
+
+The restoration sequence must execute in exact order:
+R1 → R2 → R3 → R4 → R5 → R6 → R7 → R8.
+
+Every restoration step must have its own try/catch. Failure in one step must not prevent later restoration attempts.
+
+The active cancellation signal must not interrupt this sequence.
+
+R1 — Raw telemetry listener cleanup
+
+- Remove the active diagnostic raw telemetry listener.
+- Verify the listener count has returned to its pre-run baseline.
+- Do not remove listeners that existed before ARC-068 started.
+
+R2 — Stage 1 validation session cleanup
+
+- Exit the active validation session through its existing API.
+- Restore pre-existing manual overrides exactly once.
+- Verify validation isolation is inactive.
+- Verify the lazy isolation helper is unallocated when there were no pre-run manual overrides.
+- Record any restoration errors without preventing R3.
+
+R3 — Clear transient diagnostic configuration
+
+- Set transient diagnostic configuration to null.
+- Verify it is null.
+- Do not restore QualityManager here.
+
+R4 — Restore Pinia and persisted graphics state
+
+Restore through settingsStore.restoreDiagnosticStateSnapshot().
+
+Restore exact raw localStorage values:
+- presetV10
+- configV10
+- userSelectedV10
+
+For each key:
+- If the original value was null, remove the key.
+- Otherwise restore the exact original string.
+
+Do not call persistGraphicsConfig().
+
+Showcase emergency handling:
+
+Emergency stop is confirmed only when:
+- Emergency-stop generation changed; OR
+- A non-null GPU bridge explicitly reports WebGL unavailable.
+
+A missing GPU bridge alone is NOT an emergency-stop signal.
+
+When emergency stop is confirmed:
+- Restore Showcase as inactive.
+- Set remaining seconds to zero.
+- Clear previous Showcase tab.
+- Record safetyOverride and a warning.
+- Never reactivate Showcase.
+
+Otherwise restore the pre-run Showcase state and remaining seconds.
+
+R5 — Restore QualityManager
+
+Acquire and release QualityManager watcher suppression independently of R4.
+
+A suppression acquisition failure must be recorded but must not prevent an attempt to restore the QualityManager snapshot.
+
+Restore the complete pre-run QualityManagerStateSnapshot:
+- baseConfig
+- showcaseOverrideActive
+- transientDiagnosticConfig
+- currentStep
+- adaptiveOverrides
+- lowFpsStreak
+- highFpsStreak
+- activeReason
+- remaining warmup duration
+- remaining cooldown duration
+- any other timer state already included in the existing snapshot contract
+
+Force showcaseOverrideActive = false only when the emergency stop was confirmed.
+
+Never call resetAdaptiveLadder().
+
+Verify the restored snapshot against the actual live state.
+
+After QualityManager restoration, re-apply the saved adaptiveRuntimeState where required to prevent telemetry synchronization from changing the restored user state. Do not override an emergency Showcase safety decision.
+
+R6 — Read-only UI integrity verification
+
+Do not assign uiStore.activeTab.
+
+Do not call setBottleneckStageInternal().
+
+The diagnostic workflow must never change the active tab or Bottleneck stage.
+
+R6 must verify and record their current values without overwriting user navigation or user-selected Bottleneck state.
+
+Any diagnostic-owned mutation of these values is a failure.
+
+R7 — Independent resource releases
+
+Release independently, each under its own try/catch:
+1. ARC-068 Showcase pause token.
+2. Validation render gate.
+3. Any remaining diagnostic raw listener cleanup.
+4. Diagnostic execution lock.
+
+Preserve all pre-existing Showcase pause tokens.
+
+A release failure must not block other releases.
+
+Verify each release result.
+
+R8 — Full post-restoration integrity audit
+
+Verify:
+- Diagnostic execution lock released.
+- Validation render gate inactive.
+- Stage 1 isolation inactive.
+- Lazy isolation helper state matches its pre-run expectation.
+- Transient diagnostic configuration is null.
+- Quality watcher suppression acquired by ARC-068 is released.
+- Raw listener count equals its pre-run baseline.
+- Pending frame waiter count equals its pre-run baseline.
+- Graphics preset/config/user-selected flag restored.
+- graphicsQuality restored.
+- renderScale restored.
+- adaptiveRuntimeState restored, subject to a recorded emergency override.
+- Raw localStorage values exactly match their pre-run values.
+- QualityManager snapshot restored, including timer state.
+- Showcase state restored or explicitly overridden by a confirmed emergency stop.
+- Pre-existing Showcase pause state preserved.
+- No diagnostic-owned activeTab or Bottleneck mutations occurred.
+
+Use pre-run baseline counts where shared registries may contain unrelated listeners or waiters. Never remove unrelated resources merely to force a global count to zero.
+
+Restoration failure must force the overall report status to FAIL.
+
+7. ORCHESTRATOR AND STATUS AGGREGATION
+
+File:
+- src/renderer/features/settings/composables/useUnifiedGpuDiagnostics.ts
+- src/renderer/features/settings/logic/unified-gpu-diagnostics-report.ts
+
+7.1. Remove unauthorized state changes
+
+Completely remove:
+- uiStore.activeTab = 'core'.
+- setBottleneckStageInternal('auto').
+- Any diagnostic call to setBottleneckStageInternal() for restoration.
+
+Do not mutate legacy Bottleneck buffers or persist arc_render_diag_report_v4.
+
+Do not change the active tab to enable Reactor rendering. Use the existing validation render gate.
+
+7.2. Runtime metadata
+
+Replace the nonexistent systemStore.fetchInfo() call.
+
+Use existing APIs:
+- systemStore.initialize()
+- window.api.getAppVersion()
+- getRuntimeBuildMetadata()
+- systemStore.info
+
+Guard each operation independently.
+
+Missing or failed metadata retrieval must produce null values, not fabricated defaults.
+
+Do not use hardcoded values such as:
+- 1.0.12
+- arc-068
+- win32
+- Windows
+- x64
+- runtime
+
+7.3. Explicit phase aggregation
+
+Implement one shared aggregation rule for Phase 3 and Phase 4:
+
+- Any child FAIL → phase FAIL.
+- No FAIL, but at least one WARN or SKIPPED → phase WARN.
+- PASS only when every required child is PASS.
+
+Do not treat WARN or SKIPPED as successfully passed items.
+
+Phase 5 must also use the explicit baselineValid result:
+- baselineValid = false → Phase 5 FAIL.
+- Any stage FAIL → Phase 5 FAIL.
+- No FAIL but incomplete stages → Phase 5 WARN.
+- All five stages PASS → Phase 5 PASS.
+
+7.4. Cancellation and overall status
+
+On cancellation:
+- Abort the active AbortController.
+- Mark remaining unexecuted items SKIPPED.
+- Do not classify DiagnosticAbortError as a technical exception.
+- Execute R1–R8.
+- Set runState = cancelled.
+- Set overallStatus = WARN if restoration succeeded and no validation failure occurred.
+
+Overall status precedence:
+1. Restoration failure → FAIL.
+2. Technical exception → FAIL.
+3. Validation failure → FAIL.
+4. Cancellation with successful restoration and no validation failure → WARN.
+5. Any WARN or SKIPPED result → WARN.
+6. All required checks PASS → PASS.
+
+8. REGRESSION TESTS
+
+Update:
+- src/renderer/features/settings/logic/unified-gpu-diagnostics.test.ts
+- src/main/services/diagnostics.service.test.ts
+- src/renderer/components/reactor/__tests__/reactor-arc064-diagnostics.test.ts
+- src/renderer/components/reactor/__tests__/reactor-arc065-automated-diagnostics.test.ts
+
+Create:
+- src/renderer/features/settings/logic/unified-gpu-diagnostics-corrective.test.ts
+
+Required test coverage:
+
+A. State restoration
+- graphicsPreset/config/user-selected flag restored exactly.
+- graphicsQuality and renderScale restored.
+- adaptiveRuntimeState restored.
+- Raw localStorage values restored byte-for-byte.
+- No graphics persistence or synchronization toast occurs.
+- Delayed watcher callbacks cannot escape suppression.
+
+B. No unauthorized UI mutation
+- Active tab is never changed by diagnostics.
+- Bottleneck stage is never changed by diagnostics.
+- setBottleneckStageInternal is never called.
+- Legacy Bottleneck report storage remains unchanged.
+
+C. Benchmark correctness
+- Zero samples produce sampleCount = 0 and null performance metrics.
+- No synthetic metric defaults are emitted.
+- PBR timeout produces WARN.
+- PBR TIMEOUT is excluded from recommendation.
+- No-valid-candidate recommendation returns null.
+- Deterministic FPS fallback works correctly.
+- Missing HalfFloat color-buffer support produces Phase 2 WARN.
+
+D. Showcase and QualityManager
+- Showcase countdown pauses during diagnostics.
+- Pre-existing pause tokens remain active.
+- Normal execution restores Showcase state and remaining time.
+- Confirmed emergency stop never reactivates Showcase.
+- Missing GPU bridge alone does not force an emergency stop.
+- QualityManager timers and adaptive state restore correctly.
+- No resetAdaptiveLadder() call occurs.
+
+E. Cancellation
+- AbortSignal immediately interrupts active Reactor frame waits.
+- AbortSignal immediately interrupts active timer waits.
+- All abort listeners and timers are cleaned up.
+- Remaining items become SKIPPED.
+- R1–R8 still execute.
+- No diagnostic-owned locks, waiters or listeners remain beyond their pre-run baseline.
+
+F. HTML validation and export
+- Reject missing, incorrect, additional or reordered IDs.
+- Reject invalid nested primitives, NaN and Infinity.
+- Reject oversized strings and arrays.
+- Reject malformed PBR entries.
+- Reject invalid PNG signatures and zero-sized IHDR dimensions.
+- Reject aggregate screenshot-budget violations.
+- Accept valid non-zero IHDR PNG screenshots.
+- Verify strict CSP, HTML escaping and absence of local paths.
+- Verify renderer export fails cleanly when Main IPC is unavailable.
+- Verify no renderer Blob or anchor-download fallback exists.
+- Verify Main-process error sanitization.
+- Verify zero-argument JSON export remains unchanged.
+
+G. Stage 1 validation
+- Verify real Checkpoints A/B/C execute.
+- Verify baseline fingerprint is used consistently.
+- Verify configuration drift at A, B or C fails the current stage.
+- Verify remaining stages become SKIPPED after failure.
+- Verify all seven actual PBR material names.
+- Verify neutral-combined, neutral-direct-only and pmrem-only invariants.
+- Verify invalid baseline produces Phase 5 FAIL.
+
+H. Production DEV isolation
+- Verify reactor-stage1-diagnostics.ts has no static import of reactor-stage1-debug-bridge.
+- Verify the dynamic bridge import is DEV-only.
+- Verify late dynamic imports cannot attach after disposal.
+- Verify window DEV diagnostic assignments remain gated.
+- Verify the production bundle contains no forbidden ARC-065/ARC-068 DEV bridge signatures.
+
+Tests must be authored and statically reviewed. Do not claim that terminal commands, test suites or builds were executed unless an actual execution environment confirms it.
+
+9. FILE SCOPE AND IMPLEMENTATION ORDER
+
+Implement in this dependency order:
+
+Layer 1:
+- Shared report types.
+- New shared validator.
+- HTML renderer integration.
+
+Layer 2:
+- Main-process export hardening.
+- Main-process tests.
+
+Layer 3:
+- PNG validation reuse.
+- Runtime GPU bridge resolution.
+- Abortable frame registry.
+- DEV bridge isolation.
+- ARC-064/ARC-065 test harness updates.
+
+Layer 4:
+- Settings store silent restoration.
+- Expanded diagnostic snapshot types.
+- QualityManager snapshot support only if required by the existing contract.
+
+Layer 5:
+- Abortable benchmark implementation.
+- Phase 5 lighting validation module.
+- Transactional R1–R8 restoration module.
+- Recommendation and metadata corrections.
+
+Layer 6:
+- Orchestrator integration.
+- Phase status aggregation.
+- Cancellation and overall status precedence.
+
+Layer 7:
+- Regression test updates.
+- Production bundle source checks.
+- Artifact cleanup.
+
+Delete:
+public/assets/aistudio/Paste_November_30__2026_-_8_17PM_228b5fa7
+
+The file was inspected and identified as an unused 941-line historical planning draft. Delete it only as part of this approved corrective implementation.
+
+Keep changes surgical in existing large files. New logic modules should remain within the repository's 400-line modularity target where practical. Do not split unrelated existing files merely to satisfy the limit.
+
+10. PROTECTED AREAS AND NON-REGRESSION RULES
+
+Do not modify:
+- ReactorCore.vue.
+- reactor-materials.ts.
+- reactor-geometry.ts.
+- reactor-lighting.ts.
+- reactor-particles.ts.
+- reactor-postfx.ts.
+- tokens.css.
+- scripts/verify-arc065-prod-bundle.js.
+- Chat and Tasks workspaces.
+- Existing zero-argument JSON diagnostics export.
+
+Do not change:
+- Reactor geometry or visual composition.
+- Existing material definitions.
+- Existing lighting composition.
+- Graphics design tokens.
+- IPC channel contracts, except the already established optional HTML export payload.
+- Existing persisted graphics configuration format.
+- Existing ARC-065 production behavior.
+
+Do not introduce:
+- New production polling loops.
+- New permanent animation loops.
+- Global DEV diagnostic APIs in Production.
+- Renderer-side filesystem access.
+- Synthetic performance data.
+- Unrelated UI changes.
+- Unnecessary abstractions or dependencies.
+
+11. USER VERIFICATION
+
+After implementation, the user will perform actual local verification.
+
+Required checks:
+
+Automated:
+- Full relevant Vitest suite.
+- TypeScript check.
+- ESLint.
+- check-sizes.
+- check-visual-constitution.
+- Production Vite build.
+- scripts/verify-arc065-prod-bundle.js.
+
+Windows packaged runtime:
+- Build using npm run pack:win.
+- Run diagnostics from Settings → System → Diagnostics & Logs.
+- Verify the active tab does not jump to Core.
+- Verify Bottleneck state and legacy report storage remain unchanged.
+- Verify graphics settings and localStorage values restore exactly.
+- Cancel during an active benchmark and verify immediate cancellation.
+- Verify all R1–R8 results and final status.
+- Export the HTML report through Electron Save Dialog.
+- Verify real runtime metadata, truthful measurements, five embedded screenshots and seven PBR entries.
+- Verify no local paths or secrets appear in the report.
+- Verify production does not expose __reactorStage1Debug, __reactorGpuAudit, __reactorFrameCount or __arcDiag.
+- Verify legacy JSON diagnostics export still works.
+
+FINAL REPORT FORMAT
+
+Return:
+1. ARC-068 task ID and implementation summary.
+2. Exact files modified, created and deleted.
+3. Contracts preserved and any unavoidable contract changes.
+4. Regression tests added and their coverage.
+5. Static verification performed.
+6. Commands/tests/builds NOT RUN.
+7. Remaining caveats and Windows runtime verification requirements.
+
+Never claim terminal execution, test success or packaging success without actual evidence.
+
+Do not modify files outside the approved scope.
+--- КОНЕЦ БЛОКА ---

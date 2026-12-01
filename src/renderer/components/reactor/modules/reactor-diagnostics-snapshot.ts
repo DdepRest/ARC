@@ -21,9 +21,7 @@ export interface SnapshotCollectorDeps {
   textureRegistry: ReactorTextureRegistry;
 }
 
-const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
-const BASE64_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
-const PNG_MAGIC_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+import { isValidReportPngDataUri } from '../../../../shared/diagnostics/unified-gpu-report-validator';
 
 export function isObjectVisibleInHierarchy(obj: THREE.Object3D): boolean {
   let cur: THREE.Object3D | null = obj;
@@ -34,29 +32,8 @@ export function isObjectVisibleInHierarchy(obj: THREE.Object3D): boolean {
   return true;
 }
 
-function decodeBase64PrefixBytes(b64: string, byteCount: number): number[] | null {
-  try {
-    const charsNeeded = Math.ceil(byteCount / 3) * 4;
-    if (b64.length < charsNeeded || typeof atob !== 'function') return null;
-    const bin = atob(b64.slice(0, charsNeeded));
-    const out: number[] = [];
-    for (let i = 0; i < Math.min(byteCount, bin.length); i++) out.push(bin.charCodeAt(i) & 0xff);
-    return out;
-  } catch {
-    return null;
-  }
-}
-
 export function isValidPngDataUrl(value: unknown): value is string {
-  if (typeof value !== 'string' || !value.startsWith(PNG_DATA_URL_PREFIX)) return false;
-  const payload = value.slice(PNG_DATA_URL_PREFIX.length);
-  if (payload.length < 32 || payload.length % 4 !== 0 || !BASE64_REGEX.test(payload)) return false;
-  const headerBytes = decodeBase64PrefixBytes(payload, 8);
-  if (!headerBytes || headerBytes.length < 8) return false;
-  for (let i = 0; i < PNG_MAGIC_BYTES.length; i++) {
-    if (headerBytes[i] !== PNG_MAGIC_BYTES[i]) return false;
-  }
-  return true;
+  return isValidReportPngDataUri(value);
 }
 
 export function collectStage1SceneStats(deps: SnapshotCollectorDeps): Stage1SceneStats {

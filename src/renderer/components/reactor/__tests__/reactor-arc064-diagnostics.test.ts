@@ -6,6 +6,7 @@ import { createReactorMaterials } from "../modules/reactor-materials";
 import { buildReactorGeometry } from "../modules/reactor-geometry";
 import { ReactorTextureRegistry } from "../modules/reactor-texture-registry";
 import { attachStage1Diagnostics } from "../modules/reactor-stage1-diagnostics";
+import { attachStage1DevDebugBridge } from "../modules/reactor-stage1-debug-bridge";
 import { ColorGradingVignetteShader } from "../modules/reactor-postfx-shaders";
 import type { ReactorPostFX } from "../modules/reactor-postfx";
 
@@ -106,6 +107,13 @@ function createTestHarness(options?: { colorGradeEnabled?: boolean; saturation?:
     postfx,
     textureRegistry: registry,
   });
+  let cleanupDevBridge: (() => void) | null = attachStage1DevDebugBridge(diag);
+  const origDispose = diag.dispose.bind(diag);
+  diag.dispose = () => {
+    cleanupDevBridge?.();
+    cleanupDevBridge = null;
+    origDispose();
+  };
 
   const cleanup = () => {
     diag.dispose();

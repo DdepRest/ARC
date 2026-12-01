@@ -229,4 +229,120 @@ describe('DiagnosticsService', () => {
     expect(content.app).toBeDefined();
     expect((content.app as any).userDataPath).toBeUndefined();
   });
+
+  it('6. exportDiagnostics validates ARC-068 HTML payload, writes self-contained HTML without returning filePath, and sanitizes errors', async () => {
+    const valid1x1Png =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const {
+      PHASE_DEFS,
+      createInitialPresetBenchmarks,
+      createInitialAaVerifications,
+      createInitialLightingStages,
+    } = await import('../../renderer/features/settings/logic/unified-gpu-diagnostics-phases');
+
+    const validReport = {
+      schemaVersion: 'arc-068-v1',
+      reportId: 'arc068-main-test',
+      generatedAtIso: '2026-11-30T14:00:00.000Z',
+      totalDurationMs: 1200,
+      runState: 'completed',
+      overallStatus: 'PASS',
+      restorationStatus: 'PASS',
+      summaryRu: 'Проверка выполнена успешно',
+      advisoryRecommendedPreset: 'Balanced',
+      advisoryRecommendationReason: 'Консультативно Balanced',
+      userSavedPreset: 'Balanced',
+      userGraphicsModified: false,
+      safetyOverride: {
+        occurred: false,
+        reason: null,
+        initialEmergencyStopGeneration: 0,
+        finalEmergencyStopGeneration: 0,
+      },
+      runtimeInfo: {
+        appVersion: '2.5.0',
+        buildCommit: 'abc1234',
+        buildCommitSource: 'git',
+        platform: 'win32',
+        osRelease: '10.0.22631',
+        arch: 'x64',
+        electronVersion: '39.0.0',
+        chromeVersion: '132.0.0',
+        nodeVersion: '22.0.0',
+        webglState: 'available',
+        gpuAuditBridgeReady: true,
+        validationPortReady: true,
+        renderGateFramesVerified: true,
+        completedFramesDelta: 4,
+      },
+      gpuCapabilities: null,
+      phases: PHASE_DEFS.map((d) => ({
+        id: d.id,
+        index: d.index,
+        titleRu: d.titleRu,
+        status: 'PASS',
+        summary: 'OK',
+        failureReason: null,
+        startedAtIso: '2026-11-30T14:00:00.000Z',
+        completedAtIso: '2026-11-30T14:00:00.100Z',
+        durationMs: 100,
+      })),
+      presetBenchmarks: createInitialPresetBenchmarks(),
+      aaVerifications: createInitialAaVerifications(),
+      lightingStages: createInitialLightingStages().map((s) => ({
+        ...s,
+        status: 'PASS',
+        screenshotDataUrl: valid1x1Png,
+      })),
+      restorationSteps: (['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8'] as const).map((id) => ({
+        stepId: id,
+        titleRu: id,
+        status: 'PASS',
+        detail: 'OK',
+        errors: [],
+      })),
+      restorationErrors: [],
+      warnings: [],
+    };
+
+    // Reject malformed payload before opening save dialog
+    const badRes = await DiagnosticsService.exportDiagnostics(null, {
+      format: 'html',
+      reportData: { ...validReport, phases: validReport.phases.slice(0, 5) },
+      defaultFilename: 'arc-gpu-validation-report-2026.html',
+    });
+    expect(badRes.success).toBe(false);
+    expect(badRes.error).toContain('6 phase');
+
+    // Valid payload writes HTML file and does not return filePath
+    const targetHtmlPath = path.join(tmpDir, 'arc-gpu-validation-report-2026.html');
+    vi.mocked(dialog.showSaveDialog).mockResolvedValueOnce({
+      canceled: false,
+      filePath: targetHtmlPath,
+    });
+    const okRes = await DiagnosticsService.exportDiagnostics(null, {
+      format: 'html',
+      reportData: validReport,
+      defaultFilename: 'arc-gpu-validation-report-2026.html',
+    });
+    expect(okRes.success).toBe(true);
+    expect(okRes.exportedFormat).toBe('html');
+    expect(okRes.filePath).toBeUndefined();
+    const htmlContent = fs.readFileSync(targetHtmlPath, 'utf-8');
+    expect(htmlContent).toContain('Content-Security-Policy');
+    expect(htmlContent).not.toContain(targetHtmlPath);
+
+    // Caught errors sanitize local user paths and secrets
+    vi.mocked(dialog.showSaveDialog).mockRejectedValueOnce(
+      new Error('Failed writing C:\\Users\\Administrator\\AppData\\Local\\ARC\\out.html with sk-abcdefgh123456789')
+    );
+    const errRes = await DiagnosticsService.exportDiagnostics(null, {
+      format: 'html',
+      reportData: validReport,
+      defaultFilename: 'arc-gpu-validation-report-2026.html',
+    });
+    expect(errRes.success).toBe(false);
+    expect(errRes.error).not.toContain('Administrator');
+    expect(errRes.error).not.toContain('123456789');
+  });
 });
