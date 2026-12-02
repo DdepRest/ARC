@@ -84,24 +84,84 @@ describe('Task 2.1 — package.json build.extraResources, PythonServerService pa
     expect(pkg.build.asarUnpack).toContain('node_modules/@node-llama-cpp/**/*');
   });
 
-  it('enforces invariant between extraResources destination and resolveSileroModelPath in packaged mode (Revision 2)', () => {
+  it('enforces invariant between extraResources destination and resolveSileroModelPath in packaged mode without duplicate Silero mappings (Revision 2 / ARC-069)', () => {
+    type ExtraResourceEntry = { from: string; to?: string; filter?: string[] };
+    const normalizePosix = (p: string): string => p.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const globMatches = (pattern: string, relPath: string): boolean => {
+      const regexStr = normalizePosix(pattern)
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*\*\/|\*\*|\*/g, (token) => {
+          if (token === '**/') return '(?:.*/)?';
+          if (token === '**') return '.*';
+          return '[^/]*';
+        });
+      return new RegExp(`^${regexStr}$`).test(relPath);
+    };
+    const resolveEffectiveMappings = (entries: ExtraResourceEntry[], sourceRelPath: string) => {
+      const srcNorm = normalizePosix(sourceRelPath);
+      const matched: Array<{ entry: ExtraResourceEntry; packagedRelPath: string }> = [];
+      for (const entry of entries) {
+        const fromNorm = normalizePosix(entry.from);
+        const toNorm = normalizePosix(entry.to ?? '');
+        if (srcNorm === fromNorm) {
+          matched.push({ entry, packagedRelPath: toNorm || path.posix.basename(srcNorm) });
+          continue;
+        }
+        if (!srcNorm.startsWith(`${fromNorm}/`)) continue;
+        const relSub = srcNorm.slice(fromNorm.length + 1);
+        const filters = Array.isArray(entry.filter) ? entry.filter : ['**/*'];
+        const includes = filters.filter((f) => !f.startsWith('!'));
+        const excludes = filters.filter((f) => f.startsWith('!')).map((f) => f.slice(1));
+        const included = includes.length === 0 || includes.some((pat) => globMatches(pat, relSub));
+        const excluded = excludes.some((pat) => globMatches(pat, relSub));
+        if (included && !excluded) {
+          matched.push({ entry, packagedRelPath: toNorm ? `${toNorm}/${relSub}` : relSub });
+        }
+      }
+      return matched;
+    };
+
     const pkgPath = path.resolve(process.cwd(), 'package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
-    const extraResources: Array<{ from: string; to: string }> = pkg.build.extraResources;
+    const extraResources: ExtraResourceEntry[] = pkg.build.extraResources;
+    const canonicalModelPosix = 'resources/models/silero-v5/v5_6_ru.pt';
 
-    const resourcesEntry = extraResources.find(
-      (e) => e.to === 'resources' || e.to === 'resources/models/silero-v5'
-    );
-    expect(resourcesEntry).toBeDefined();
+    // Exactly one effective extraResources mapping packages v5_6_ru.pt (via resources -> resources)
+    const effectiveMappings = resolveEffectiveMappings(extraResources, canonicalModelPosix);
+    expect(effectiveMappings).toHaveLength(1);
+    expect(effectiveMappings[0].entry.from).toBe('resources');
+    expect(effectiveMappings[0].entry.to).toBe('resources');
+    expect(effectiveMappings[0].packagedRelPath).toBe(canonicalModelPosix);
+    expect(normalizePosix(SILERO_PACKAGED_MODEL_REL_PATH)).toBe(canonicalModelPosix);
+
+    // Prevent regression to duplicate explicit Silero model extraResources rules
+    const redundantSileroEntries = extraResources.filter((e) => {
+      const fromNorm = normalizePosix(e.from);
+      const toNorm = normalizePosix(e.to ?? '');
+      return (
+        fromNorm === 'resources/models/silero-v5' ||
+        toNorm === 'resources/models/silero-v5' ||
+        fromNorm === canonicalModelPosix ||
+        toNorm === canonicalModelPosix
+      );
+    });
+    expect(redundantSileroEntries).toEqual([]);
+
+    // Self-check: re-introducing the duplicate explicit rule is detected as 2 effective mappings
+    const withDuplicate = [
+      ...extraResources,
+      { from: 'resources/models/silero-v5', to: 'resources/models/silero-v5', filter: ['**/*', 'v5_6_ru.pt'] }
+    ];
+    expect(resolveEffectiveMappings(withDuplicate, canonicalModelPosix)).toHaveLength(2);
 
     const fakeResourcesDir = path.join(tempRoot, 'resources-dir');
     const fakeAsarDir = path.join(tempRoot, 'resources-dir', 'app.asar');
     fs.mkdirSync(fakeAsarDir, { recursive: true });
 
-    const expectedModelInPackaged =
-      resourcesEntry!.to === 'resources'
-        ? path.join(fakeResourcesDir, 'resources', 'models', 'silero-v5', 'v5_6_ru.pt')
-        : path.join(fakeResourcesDir, resourcesEntry!.to, 'v5_6_ru.pt');
+    const expectedModelInPackaged = path.join(
+      fakeResourcesDir,
+      ...effectiveMappings[0].packagedRelPath.split('/')
+    );
 
     fs.mkdirSync(path.dirname(expectedModelInPackaged), { recursive: true });
     fs.writeFileSync(expectedModelInPackaged, 'dummy-model-weights');

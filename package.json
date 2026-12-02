@@ -119,14 +119,6 @@
         ]
       },
       {
-        "from": "resources/models/silero-v5",
-        "to": "resources/models/silero-v5",
-        "filter": [
-          "**/*",
-          "v5_6_ru.pt"
-        ]
-      },
-      {
         "from": "resources/python-embed",
         "to": "resources/python-embed",
         "filter": [
