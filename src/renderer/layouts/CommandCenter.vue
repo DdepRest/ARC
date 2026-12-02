@@ -1,7 +1,7 @@
 <template>
-  <div class="h-full w-full relative overflow-hidden bg-black text-white select-none">
+  <div class="h-full w-full relative overflow-hidden bg-[var(--arc-well)] text-white select-none">
     <!-- Deep Space Background -->
-    <SpaceBackground />
+    <SpaceBackground :coreCenter="coreCenter" />
     
     <!-- Core Awakening Visual Effects Overlay -->
     <AwakeningOverlay :isAwakening="isAwakening" />
@@ -16,7 +16,11 @@
     
     <!-- Visual Overlays -->
     <div class="terminal-overlay" style="z-index: 0;"></div>
-    <div class="noise-overlay" style="z-index: 1;"></div>
+    <div
+      v-if="!isEcoActive && settingsStore.graphicsPreset !== 'Eco'"
+      class="noise-overlay"
+      style="z-index: 1;"
+    ></div>
 
     <!-- Invisible click target for Core interactions when projection is active -->
     <div 
