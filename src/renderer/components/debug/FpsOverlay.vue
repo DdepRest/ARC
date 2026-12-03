@@ -146,6 +146,21 @@ import { useSettingsStore } from '../../features/settings/stores/settings.store'
 import ArcHudWidget from '../widgets/ArcHudWidget.vue';
 import FpsDetailsModal from './FpsDetailsModal.vue';
 import { Gauge, RotateCcw } from 'lucide-vue-next';
+import {
+  type FpsStatus,
+  createFpsRingBuffer,
+  resetFpsRingBuffer,
+  pushFpsSample,
+  computeWindowMinMax,
+  computeStandardDeviation,
+  countLongAnimationFrames,
+  computeStabilityScore,
+  formatFrameDurationMs,
+  classifyFpsStatus,
+  getFpsStatusTitle,
+  isSharpFpsDrop,
+  buildFpsSparklinePath
+} from './fps-metrics';
 
 const settingsStore = useSettingsStore();
 
@@ -158,19 +173,11 @@ const longFrames = shallowRef<number[]>([]);
 
 const isUncapped = computed(() => settingsStore.targetFps === 'unlimited');
 
-const frameDurationMs = computed(() => {
-  if (realFps.value <= 0) return '0.0';
-  return (1000 / realFps.value).toFixed(1);
-});
+const frameDurationMs = computed(() => formatFrameDurationMs(realFps.value));
 
-const status = computed<'ok' | 'warn' | 'err'>(() => {
-  if (realFps.value < 28) return 'err';
-  return (realFps.value < 48 || totalSharpDropsCount.value > 5) ? 'warn' : 'ok';
-});
+const status = computed<FpsStatus>(() => classifyFpsStatus(realFps.value, totalSharpDropsCount.value));
 
-const statusTitle = computed(() => {
-  return status.value === 'err' ? 'КРИТИЧНО' : status.value === 'warn' ? 'ПРОСАДКА' : 'НОРМА';
-});
+const statusTitle = computed(() => getFpsStatusTitle(status.value));
 
 const statusColorVar = computed(() => `var(--status-${status.value})`);
 
@@ -205,58 +212,25 @@ const detectGpuHardware = () => {
 };
 
 // Ring buffer for FPS history
-const FPS_BUFFER_SIZE = 60;
-const realFpsRing = new Float32Array(FPS_BUFFER_SIZE);
-let realFpsRingHead = 0;
-let realFilledCount = 0;
+const fpsRingState = createFpsRingBuffer();
 
 const resetStats = () => {
-  minFps.value = 999; maxFps.value = 0; realFpsRingHead = 0; realFilledCount = 0;
+  minFps.value = 999; maxFps.value = 0;
+  resetFpsRingBuffer(fpsRingState);
   totalSharpDropsCount.value = 0; sessionHistory.value = []; longFrames.value = [];
 };
 
 // Deviation & Stability
-const standardDeviation = computed(() => {
-  if (realFilledCount === 0) return '0.0';
-  let sum = 0;
-  for (let i = 0; i < realFilledCount; i++) sum += realFpsRing[i];
-  const avg = sum / realFilledCount;
-  let squareDiffs = 0;
-  for (let i = 0; i < realFilledCount; i++) squareDiffs += Math.pow(realFpsRing[i] - avg, 2);
-  return Math.sqrt(squareDiffs / realFilledCount).toFixed(1);
-});
+const standardDeviation = computed(() => computeStandardDeviation(fpsRingState));
 
-const longFramesCount = computed(() => longFrames.value.filter(d => d > 50).length);
+const longFramesCount = computed(() => countLongAnimationFrames(longFrames.value));
 
-const stabilityScore = computed(() => {
-  const sd = parseFloat(standardDeviation.value);
-  const score = 100 - (sd * 3.5) - (totalSharpDropsCount.value * 4) - (longFramesCount.value * 2);
-  return Math.max(10, Math.min(100, Math.round(score)));
-});
+const stabilityScore = computed(() =>
+  computeStabilityScore(standardDeviation.value, totalSharpDropsCount.value, longFramesCount.value)
+);
 
 // Sparkline SVG path generation
-const fpsSparkPath = computed(() => {
-  const count = Math.min(60, Math.max(2, realFilledCount));
-  const points: { x: number; y: number }[] = [];
-  const maxScale = Math.max(60, monitorHz.value * 1.1);
-
-  for (let i = 0; i < count; i++) {
-    const idx = (realFpsRingHead - count + i + FPS_BUFFER_SIZE) % FPS_BUFFER_SIZE;
-    const val = realFilledCount > 0 ? realFpsRing[idx] : 60;
-    const x = (i / (count - 1)) * 100;
-    const ratio = Math.max(0, Math.min(val, maxScale)) / maxScale;
-    const y = 22 - (ratio * 20);
-    points.push({ x, y });
-  }
-
-  if (points.length < 2) {
-    return { line: 'M 0 12 L 100 12', area: 'M 0 12 L 100 12 L 100 24 L 0 24 Z', lastPoint: { x: 100, y: 12 } };
-  }
-
-  const line = points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-  const area = `${line} L 100 24 L 0 24 Z`;
-  return { line, area, lastPoint: points[points.length - 1] };
-});
+const fpsSparkPath = computed(() => buildFpsSparklinePath(fpsRingState, monitorHz.value));
 
 // CSV Export
 const exportCsvPerformanceData = () => {
@@ -336,25 +310,15 @@ const measureLoop = () => {
     const delta = prev > 0 ? rfps - prev : 0;
     realFps.value = rfps;
 
-    realFpsRing[realFpsRingHead] = rfps;
-    realFpsRingHead = (realFpsRingHead + 1) % FPS_BUFFER_SIZE;
-    if (realFilledCount < FPS_BUFFER_SIZE) realFilledCount++;
+    pushFpsSample(fpsRingState, rfps);
 
-    if (prev > 0 && delta < -18) {
+    if (isSharpFpsDrop(prev, delta)) {
       totalSharpDropsCount.value++;
     }
 
-    // Min / Max over filled window
-    let cMin = 999;
-    let cMax = 0;
-    const searchLimit = Math.min(10, realFilledCount);
-    for (let i = 1; i <= searchLimit; i++) {
-      const v = realFpsRing[(realFpsRingHead - i + FPS_BUFFER_SIZE) % FPS_BUFFER_SIZE];
-      if (v < cMin) cMin = v;
-      if (v > cMax) cMax = v;
-    }
-    minFps.value = cMin;
-    maxFps.value = cMax;
+    const { min, max } = computeWindowMinMax(fpsRingState, 10);
+    minFps.value = min;
+    maxFps.value = max;
 
     sessionHistory.value.push({ time: new Date().toLocaleTimeString(), fps: currentFps.value, realFps: rfps, delta });
     if (sessionHistory.value.length > 60) sessionHistory.value.shift();

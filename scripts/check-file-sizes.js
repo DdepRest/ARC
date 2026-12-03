@@ -23,60 +23,67 @@ function walk(dir, fileList = []) {
   return fileList;
 }
 
-const allFiles = walk(path.join(__dirname, '../src'));
+const ROOT_DIR = path.resolve(__dirname, '..');
+const allFiles = walk(path.join(ROOT_DIR, 'src'));
 let failed = false;
 
-const IGNORE_FILES = [
-  'database.ts',
-  'ai.router.ts',
-  'SandboxedFS.ts',
-  'App.vue',
-  'FpsOverlay.vue',
-  'reactorTextures.ts',
-  'useReactor3D.ts',
-  'useDraggableWidget.ts',
-  'ChatView.vue',
-  'SessionSidebar.vue',
-  'useObjectives.ts',
-  'ModelManagerSection.vue',
-  'STTSection.vue',
-  'TTSSection.vue',
-  'useSettingsNav.ts',
-  'settings.store.ts',
-  'RecurrenceModal.vue',
-  'tasks.store.ts',
-  'TranscriptionView.vue',
-  'useTranscription.ts',
-  'MusicCapsuleWidget.vue',
-  'useCommandCenter.ts',
-  'commands.registry.ts',
-  'useVoice.ts',
-  'built-in-llm.service.ts',
-  'useMacroEditor.ts',
-  'reactor-state-driver.ts',
-  'ObjectiveEngine.ts',
-  'stt.service.ts',
-];
+function normalizeSrcRelativePath(filePath) {
+  return path.relative(ROOT_DIR, filePath).replace(/\\/g, '/');
+}
+
+const IGNORE_FILES = new Set([
+  'src/main/services/database.ts',
+  'src/main/services/llm/ai.router.ts',
+  'src/renderer/App.vue',
+  'src/renderer/components/debug/FpsOverlay.vue',
+  'src/renderer/components/reactor/reactorTextures.ts',
+  'src/renderer/components/reactor/useReactor3D.ts',
+  'src/renderer/composables/useDraggableWidget.ts',
+  'src/renderer/features/chat/components/SessionSidebar.vue',
+  'src/renderer/features/objectives/composables/useObjectives.ts',
+  'src/renderer/features/settings/components/sections/ModelManagerSection.vue',
+  'src/renderer/features/settings/components/sections/TTSSection.vue',
+  'src/renderer/features/settings/composables/useSettingsNav.ts',
+  'src/renderer/features/settings/stores/settings.store.ts',
+  'src/renderer/features/tasks/stores/tasks.store.ts',
+  'src/renderer/features/transcription/components/TranscriptionView.vue',
+  'src/renderer/features/transcription/composables/useTranscription.ts',
+  'src/renderer/layouts/components/MusicCapsuleWidget.vue',
+  'src/renderer/layouts/composables/useCommandCenter.ts',
+  'src/renderer/composables/useVoice.ts',
+  'src/main/services/built-in-llm.service.ts',
+  'src/renderer/features/commands/composables/useMacroEditor.ts',
+  'src/renderer/components/reactor/modules/reactor-state-driver.ts',
+  'src/main/services/objective/ObjectiveEngine.ts',
+  'src/main/services/stt.service.ts',
+]);
 
 for (const file of allFiles) {
-  const filename = path.basename(file);
-  if (IGNORE_FILES.includes(filename)) continue;
-  
+  const relativePath = normalizeSrcRelativePath(file);
+  if (IGNORE_FILES.has(relativePath)) continue;
+
   const content = fs.readFileSync(file, 'utf-8');
   const lines = content.split('\n').length;
   let limit = LOGIC_LIMIT;
   let type = 'Logic';
-  
-  if (file.includes('.types.ts') || file.includes('interface') || file.includes('types/')) {
+
+  if (relativePath.includes('.test.ts') || relativePath.includes('.spec.ts')) {
+    continue;
+  } else if (relativePath.includes('.types.ts') || relativePath.includes('interface') || relativePath.includes('types/')) {
     limit = TYPES_LIMIT;
     type = 'Types';
-  } else if (file.includes('registry') || file.includes('config') || file.includes('mock') || file.includes('preset') || file.includes('tokens')) {
+  } else if (
+    relativePath.endsWith('.store.ts') ||
+    relativePath.includes('registry') ||
+    relativePath.includes('config') ||
+    relativePath.includes('mock') ||
+    relativePath.includes('preset') ||
+    relativePath.includes('tokens')
+  ) {
     limit = DATA_LIMIT;
     type = 'Data';
-  } else if (file.includes('.test.ts') || file.includes('.spec.ts')) {
-    continue; 
   }
-  
+
   if (lines > limit) {
     console.error(`[SIZE EXCEEDED] ${file} (${type}) has ${lines} lines (limit: ${limit})`);
     failed = true;
