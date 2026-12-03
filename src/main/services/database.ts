@@ -109,7 +109,33 @@ export class JSONStatement {
                     const whereClause = match[3];
 
                     if (this.data[tableName]) {
-                        const setAssignments = setClause.split(',').map(s => s.trim());
+                        const setAssignments: string[] = [];
+                        let curAssign = '';
+                        let parenDepth = 0;
+                        let quoteChar: string | null = null;
+                        for (let i = 0; i < setClause.length; i++) {
+                            const ch = setClause[i];
+                            if (quoteChar) {
+                                curAssign += ch;
+                                if (ch === quoteChar && setClause[i - 1] !== '\\') quoteChar = null;
+                            } else if (ch === "'" || ch === '"') {
+                                quoteChar = ch;
+                                curAssign += ch;
+                            } else if (ch === '(') {
+                                parenDepth++;
+                                curAssign += ch;
+                            } else if (ch === ')') {
+                                parenDepth = Math.max(0, parenDepth - 1);
+                                curAssign += ch;
+                            } else if (ch === ',' && parenDepth === 0) {
+                                if (curAssign.trim()) setAssignments.push(curAssign.trim());
+                                curAssign = '';
+                            } else {
+                                curAssign += ch;
+                            }
+                        }
+                        if (curAssign.trim()) setAssignments.push(curAssign.trim());
+
                         const setParamCount = (setClause.match(/\?/g) || []).length;
                         const rowsToUpdate = this.data[tableName].filter(row => {
                             if (!whereClause) return true;
@@ -119,14 +145,23 @@ export class JSONStatement {
                         rowsToUpdate.forEach(row => {
                             let tempParamIdx = 0;
                             setAssignments.forEach(assignment => {
-                                const parts = assignment.split('=');
-                                if (parts.length === 2) {
-                                    const colName = parts[0].trim();
-                                    const valExpr = parts[1].trim();
+                                const eqIdx = assignment.indexOf('=');
+                                if (eqIdx > 0) {
+                                    const colName = assignment.slice(0, eqIdx).trim();
+                                    const valExpr = assignment.slice(eqIdx + 1).trim();
+                                    const coalesceMatch = valExpr.match(/^COALESCE\s*\(\s*([a-zA-Z0-9_]+)\s*,\s*([^)]+?)\s*\)$/i);
                                     if (valExpr === '?') {
                                         row[colName] = params[tempParamIdx++];
-                                    } else if (/^COALESCE\s*\(\s*created_at\s*,\s*0\s*\)$/i.test(valExpr)) {
-                                        row[colName] = row.created_at ?? 0;
+                                    } else if (coalesceMatch) {
+                                        const srcCol = coalesceMatch[1];
+                                        const rawFallback = coalesceMatch[2].trim();
+                                        let fallbackVal: any = rawFallback;
+                                        if ((rawFallback.startsWith("'") && rawFallback.endsWith("'")) || (rawFallback.startsWith('"') && rawFallback.endsWith('"'))) {
+                                            fallbackVal = rawFallback.slice(1, -1);
+                                        } else if (!isNaN(Number(rawFallback))) {
+                                            fallbackVal = Number(rawFallback);
+                                        }
+                                        row[colName] = row[srcCol] !== undefined && row[srcCol] !== null ? row[srcCol] : fallbackVal;
                                     } else if (valExpr.toUpperCase() === 'CURRENT_TIMESTAMP') {
                                         row[colName] = new Date().toISOString();
                                     } else if (valExpr.includes('+') || valExpr.includes('-')) {

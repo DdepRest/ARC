@@ -200,8 +200,8 @@ export const PYTHON_TTS_BUNDLE_MANIFEST: ReadonlyArray<PythonBundleFileSpec> = [
   },
   {
     name: 'tts_dict_loader.py',
-    size: 17573,
-    sha256: '0f29a297918a8db827239620f78c71472090f16652562bf5976fdab334c43364',
+    size: 17594,
+    sha256: '9271323acdf90b71ef40851c2f73f234b8b08195c91d0e4ffe03dfbf5a5fcf09',
     critical: true
   }
 ];

@@ -141,12 +141,11 @@ def _load_json_entries(path, source_label):
         return {}, True, f"{source_label} ({os.path.basename(path)}): {e}"
 
 
-def _build_readonly_uri(db_path):
-    abs_path = os.path.abspath(db_path)
-    file_url = urllib.request.pathname2url(abs_path)
-    if not file_url.startswith('/'):
-        file_url = '/' + file_url
-    return f"file://{file_url}?immutable=1"
+def _build_readonly_uri(db_path, path_cls=None):
+    from pathlib import Path
+    cls = path_cls if path_cls is not None else Path
+    target = db_path if path_cls is not None else os.path.abspath(db_path)
+    return f"{cls(target).as_uri()}?mode=ro&immutable=1"
 
 
 def _create_user_cmu_db_from_dicts(merged_it, merged_abbr, merged_homo):

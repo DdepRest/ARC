@@ -52,6 +52,9 @@ import { runDatabaseMigrations } from './database-migrations.runner';
 import { LATEST_SCHEMA_VERSION } from './database-migrations.registry';
 import { isPathAllowedInRootsSync } from './sandbox/path-guard';
 import { runSystemTtsProcess, SYSTEM_TTS_TEXT_FILE_ENV } from './system-tts.util';
+import { resolveTestPythonBin, buildPythonUtf8Env } from './__test-utils__/python-test-env';
+
+const TEST_PYTHON_BIN = resolveTestPythonBin(realSpawnSync) || 'python3';
 
 const makeFakeWindow = () => ({ isDestroyed: () => false, webContents: { send: vi.fn() } }) as any;
 
@@ -169,9 +172,9 @@ describe('§12.2 Release Scenarios — No Python, No FFmpeg, and Cyrillic/Spaces
 
     it('compiles silero_server.py and verifies real get_ffmpeg_bin() & self_test_dsp() in Python 3', () => {
       const pyCompile = realSpawnSync(
-        'python3',
+        TEST_PYTHON_BIN,
         ['-m', 'py_compile', path.join(REPO_ROOT, 'silero_server.py'), path.join(REPO_ROOT, 'tts_dict_loader.py')],
-        { encoding: 'utf8' }
+        { encoding: 'utf8', env: buildPythonUtf8Env() }
       );
       expect(pyCompile.status).toBe(0);
 
@@ -199,14 +202,13 @@ describe('§12.2 Release Scenarios — No Python, No FFmpeg, and Cyrillic/Spaces
         'print(json.dumps({"none": r_none, "dir": r_dir, "file": r_file, "dspLog": buf.getvalue().strip()}, ensure_ascii=False))'
       ].join('\n');
 
-      const run = realSpawnSync('python3', ['-c', pyProbeScript], {
+      const run = realSpawnSync(TEST_PYTHON_BIN, ['-c', pyProbeScript], {
         encoding: 'utf8',
-        env: {
-          ...process.env,
+        env: buildPythonUtf8Env({
           ARC_SILERO_SRC: path.join(REPO_ROOT, 'silero_server.py'),
           ARC_TEST_DIR: cyrillicBaseDir,
           ARC_TEST_FILE: customFfmpegFile
-        }
+        })
       });
 
       expect(run.status).toBe(0);
@@ -277,14 +279,13 @@ describe('§12.2 Release Scenarios — No Python, No FFmpeg, and Cyrillic/Spaces
         'print(json.dumps({"diag": diag, "cmuHit": cmu_hit, "arcWord": it_dict.get("arc")}, ensure_ascii=False))'
       ].join('\n');
 
-      const run = realSpawnSync('python3', ['-c', pyScript, REPO_ROOT], {
+      const run = realSpawnSync(TEST_PYTHON_BIN, ['-c', pyScript, REPO_ROOT], {
         encoding: 'utf8',
-        env: {
-          ...process.env,
+        env: buildPythonUtf8Env({
           ARC_TTS_DICTS_DIR: bundledDicts,
           ARC_TTS_USER_DICTS_DIR: userDicts,
           ARC_TTS_LOGS_DIR: logsDir
-        }
+        })
       });
 
       expect(run.status).toBe(0);

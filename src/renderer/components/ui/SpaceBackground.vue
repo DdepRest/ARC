@@ -320,7 +320,7 @@ onUnmounted(() => {
 .stage-tier-eco { --spill-peak: 0.0437; --spill-mid: 0.017; --ground-peak: 0; }
 .stage-tier-cinematic {
   --chamber-core: color-mix(in srgb, var(--arc-block) 84%, var(--arc-plane));
-  --spill-peak: 0.092; --spill-mid: 0.038; --ground-peak: 0.0345;
+  --spill-peak: 0.092; --spill-mid: 0.038; --ground-peak: 0.03;
 }
 
 .space-chamber-depth {

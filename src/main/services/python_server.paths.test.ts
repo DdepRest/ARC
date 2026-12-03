@@ -22,6 +22,7 @@ vi.mock('electron', () => ({
 
 import { PythonServerService, SILERO_PACKAGED_MODEL_REL_PATH } from './python_server.service';
 import { prepareTtsDictsSpawnEnv } from './python_sync.util';
+import { resolveTestPythonBin, buildPythonUtf8Env } from './__test-utils__/python-test-env';
 
 describe('Task 2.1 — package.json build.extraResources, PythonServerService paths & silero_server.py model resolution', () => {
   let tempRoot: string;
@@ -262,14 +263,8 @@ describe('Task 2.1 — package.json build.extraResources, PythonServerService pa
     getPathSpy.mockRestore();
   });
 
-  const PYTHON_BIN = process.env.ARC_TEST_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
-  let hasPython = false;
-  try {
-    execFileSync(PYTHON_BIN, ['--version'], { stdio: 'ignore' });
-    hasPython = true;
-  } catch {
-    hasPython = false;
-  }
+  const PYTHON_BIN = resolveTestPythonBin() || '';
+  const hasPython = Boolean(PYTHON_BIN);
 
   it.skipIf(!hasPython)('silero_server.py candidate_model_paths resolves ARC_SILERO_MODEL_PATH, script_dir/models/silero-v5, script_dir/../models/silero-v5, skips empty/invalid env, and exits with code 1 when ARC_SILERO_ALLOW_DOWNLOAD is false (Revision 4)', () => {
     const sileroContent = fs.readFileSync(path.resolve(process.cwd(), 'silero_server.py'), 'utf-8');
@@ -301,7 +296,7 @@ describe('Task 2.1 — package.json build.extraResources, PythonServerService pa
     try {
       execFileSync(PYTHON_BIN, [runnerScript], {
         cwd: runnerDir,
-        env: { ...process.env, HOME: tempRoot, ARC_SILERO_ALLOW_DOWNLOAD: 'false', ARC_SILERO_MODEL_PATH: '' },
+        env: buildPythonUtf8Env({ HOME: tempRoot, ARC_SILERO_ALLOW_DOWNLOAD: 'false', ARC_SILERO_MODEL_PATH: '' }),
         encoding: 'utf-8'
       });
     } catch (err: any) {
@@ -318,7 +313,7 @@ describe('Task 2.1 — package.json build.extraResources, PythonServerService pa
     createSparseModel(parentModel);
     const outParent = execFileSync(PYTHON_BIN, [runnerScript], {
       cwd: runnerDir,
-      env: { ...process.env, HOME: tempRoot, ARC_SILERO_MODEL_PATH: '/non/existent/path.pt' },
+      env: buildPythonUtf8Env({ HOME: tempRoot, ARC_SILERO_MODEL_PATH: '/non/existent/path.pt' }),
       encoding: 'utf-8'
     });
     expect(outParent).toContain(`RESOLVED_MODEL=${parentModel}`);
@@ -328,7 +323,7 @@ describe('Task 2.1 — package.json build.extraResources, PythonServerService pa
     createSparseModel(localSubModel);
     const outLocalSub = execFileSync(PYTHON_BIN, [runnerScript], {
       cwd: runnerDir,
-      env: { ...process.env, HOME: tempRoot, ARC_SILERO_MODEL_PATH: '' },
+      env: buildPythonUtf8Env({ HOME: tempRoot, ARC_SILERO_MODEL_PATH: '' }),
       encoding: 'utf-8'
     });
     expect(outLocalSub).toContain(`RESOLVED_MODEL=${localSubModel}`);
@@ -338,7 +333,7 @@ describe('Task 2.1 — package.json build.extraResources, PythonServerService pa
     createSparseModel(explicitEnvModel);
     const outEnv = execFileSync(PYTHON_BIN, [runnerScript], {
       cwd: runnerDir,
-      env: { ...process.env, HOME: tempRoot, ARC_SILERO_MODEL_PATH: explicitEnvModel },
+      env: buildPythonUtf8Env({ HOME: tempRoot, ARC_SILERO_MODEL_PATH: explicitEnvModel }),
       encoding: 'utf-8'
     });
     expect(outEnv).toContain(`RESOLVED_MODEL=${explicitEnvModel}`);
@@ -470,23 +465,16 @@ describe('S2-01 — TTS dictionaries packaging, Main resolution & Python loader 
     expect(envResolved.bundledExists).toBe(true);
   });
 
-  const PYTHON_BIN = process.env.ARC_TEST_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
-  let hasPython = false;
-  try {
-    execFileSync(PYTHON_BIN, ['--version'], { stdio: 'ignore' });
-    hasPython = true;
-  } catch {
-    hasPython = false;
-  }
+  const PYTHON_BIN = resolveTestPythonBin() || '';
+  const hasPython = Boolean(PYTHON_BIN);
 
   const runPy = (script: string, extraEnv: Record<string, string>) => {
     const out = execFileSync(PYTHON_BIN, ['-c', script], {
       cwd: os.tmpdir(), // Deliberately NOT repo root to verify zero cwd reliance
-      env: {
-        ...process.env,
+      env: buildPythonUtf8Env({
         PYTHONPATH: process.cwd(),
         ...extraEnv
-      },
+      }),
       encoding: 'utf-8'
     });
     return JSON.parse(out.trim().split(/\r?\n/).pop()!);
@@ -650,6 +638,94 @@ print(json.dumps({'diag': diag, 'prep': prep}, ensure_ascii=False))
     expect(spawnEnv.ARC_TTS_LOGS_DIR).toBe(path.join(fakeUserData, 'logs'));
     expect(spawnEnv.ARC_TTS_CACHE_DIR).toBe(path.join(fakeUserData, 'tts_cache'));
   });
+
+  it.skipIf(!hasPython)(
+    'ARC-072.3: _build_readonly_uri encodes Windows paths with Cyrillic, spaces, %, #, ?, and UNC prefixes and enforces read-only immutable SQLite without WAL/SHM',
+    () => {
+      const folderLeaf =
+        process.platform === 'win32' ? 'Тест Папка 100% #1' : 'Тест Папка 100% #1 ?q';
+      const bundledSpecial = path.join(tempRoot, folderLeaf, 'Voice', 'dicts');
+      const userDir = path.join(tempRoot, 'userData-special', 'tts_dicts');
+      const logsDir = path.join(tempRoot, 'userData-special', 'logs');
+      copyDirSync(path.resolve(process.cwd(), 'Voice', 'dicts'), bundledSpecial);
+
+      for (const f of fs.readdirSync(bundledSpecial)) {
+        fs.chmodSync(path.join(bundledSpecial, f), 0o444);
+      }
+      fs.chmodSync(bundledSpecial, 0o555);
+
+      const beforeFiles = fs.readdirSync(bundledSpecial).sort();
+
+      const res = runPy(
+        `
+import json, sqlite3, tts_dict_loader
+from pathlib import PureWindowsPath
+
+uri_cyr_space = tts_dict_loader._build_readonly_uri(
+    r"C:\\Users\\Тест Юзер\\A.R.C. App\\Voice\\dicts\\tts_pronunciation.db",
+    path_cls=PureWindowsPath
+)
+uri_special = tts_dict_loader._build_readonly_uri(
+    r"C:\\Users\\100% Тест #1\\dir?q\\tts_pronunciation.db",
+    path_cls=PureWindowsPath
+)
+uri_unc = tts_dict_loader._build_readonly_uri(
+    r"\\\\server\\share\\Папка 50% #2\\tts_pronunciation.db",
+    path_cls=PureWindowsPath
+)
+
+diag = tts_dict_loader.reload()
+cmu = tts_dict_loader.lookup_cmu('PayPal')
+
+write_blocked = False
+write_err = ''
+try:
+    tts_dict_loader._cmu_conn.execute("INSERT INTO words VALUES ('__arc072_ro_probe__', 'тест')")
+except sqlite3.OperationalError as e:
+    write_blocked = True
+    write_err = str(e)
+
+print(json.dumps({
+    'uriCyrSpace': uri_cyr_space,
+    'uriSpecial': uri_special,
+    'uriUnc': uri_unc,
+    'diag': diag,
+    'cmu': cmu,
+    'writeBlocked': write_blocked,
+    'writeErr': write_err
+}, ensure_ascii=False))
+`,
+        {
+          ARC_TTS_DICTS_DIR: bundledSpecial,
+          ARC_TTS_USER_DICTS_DIR: userDir,
+          ARC_TTS_LOGS_DIR: logsDir
+        }
+      );
+
+      expect(res.uriCyrSpace).toBe(
+        'file:///C:/Users/%D0%A2%D0%B5%D1%81%D1%82%20%D0%AE%D0%B7%D0%B5%D1%80/A.R.C.%20App/Voice/dicts/tts_pronunciation.db?mode=ro&immutable=1'
+      );
+      expect(res.uriSpecial).toBe(
+        'file:///C:/Users/100%25%20%D0%A2%D0%B5%D1%81%D1%82%20%231/dir%3Fq/tts_pronunciation.db?mode=ro&immutable=1'
+      );
+      expect(res.uriUnc).toBe(
+        'file://server/share/%D0%9F%D0%B0%D0%BF%D0%BA%D0%B0%2050%25%20%232/tts_pronunciation.db?mode=ro&immutable=1'
+      );
+
+      expect(res.diag.state).toBe('READY');
+      expect(res.diag.cmuDbReady).toBe(true);
+      expect(res.diag.cmuDbMode).toBe('read_only_bundled');
+      expect(res.diag.errors).toEqual([]);
+      expect(res.writeBlocked).toBe(true);
+      expect(res.writeErr.toLowerCase()).toContain('readonly');
+
+      const afterFiles = fs.readdirSync(bundledSpecial).sort();
+      expect(afterFiles).toEqual(beforeFiles);
+      expect(
+        afterFiles.some((f) => f.endsWith('-wal') || f.endsWith('-shm') || f.endsWith('-journal') || f.endsWith('.log'))
+      ).toBe(false);
+    }
+  );
 });
 
 

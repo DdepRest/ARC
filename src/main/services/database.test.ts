@@ -734,6 +734,27 @@ describe('Task 1.1 — SQLite Protection, WAL Quarantine, and DB_SAFE_MODE', () 
         expect(migratedRow.updated_at).toBe(1700000000000);
       }
     });
+
+    it('JSONDatabase unconditionally parses COALESCE(created_at, 0) and quoted commas/equals in UPDATE SET assignments', () => {
+      const jsonDbPath = path.join(tmpDir, 'unconditional_json_coalesce.db');
+      const jsonDb = new JSONDatabase(jsonDbPath);
+      jsonDb.exec('CREATE TABLE arc_tasks (id TEXT PRIMARY KEY, text TEXT NOT NULL, created_at INTEGER NOT NULL)');
+      jsonDb
+        .prepare('INSERT INTO arc_tasks (id, text, created_at) VALUES (?, ?, ?)')
+        .run('legacy-json-1', 'Initial', 1700000000000);
+
+      const rawRow = (jsonDb as any).data.arc_tasks[0];
+      delete rawRow.updated_at;
+
+      jsonDb.exec('ALTER TABLE arc_tasks ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0');
+      jsonDb
+        .prepare("UPDATE arc_tasks SET updated_at = COALESCE(created_at, 0), text = 'A, B = C' WHERE updated_at IS NULL")
+        .run();
+
+      const migratedRow = jsonDb.prepare('SELECT * FROM arc_tasks WHERE id = ?').get('legacy-json-1');
+      expect(migratedRow.updated_at).toBe(1700000000000);
+      expect(migratedRow.text).toBe('A, B = C');
+    });
   });
 });
 

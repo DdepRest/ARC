@@ -865,9 +865,9 @@ describe('ARC-068 Corrective Pass Regression Suites (A–H)', () => {
       expect(hasActiveUnifiedDiagnosticsAbortController()).toBe(false);
       expect(diagUi.runState.value).toBe('completed');
 
-      // 5. Accidental public planning artifact is deleted while containing directory remains
+      // 5. Accidental public planning artifacts and dead aistudio directory are absent (§10 hygiene invariant)
       const aistudioDir = path.resolve(process.cwd(), 'public/assets/aistudio');
-      expect(fs.existsSync(aistudioDir)).toBe(true);
+      expect(fs.existsSync(aistudioDir)).toBe(false);
       expect(fs.existsSync(path.join(aistudioDir, 'Paste_December_01__2026_-_1_00AM_b1868833'))).toBe(false);
     } finally {
       clearInterval(framePump);
