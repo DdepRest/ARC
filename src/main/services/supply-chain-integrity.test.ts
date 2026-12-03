@@ -48,6 +48,10 @@ import {
   verifySileroModelOnDisk
 } from './python_sync.util';
 import { PythonServerService } from './python_server.service';
+import {
+  useIsolatedProcessResourcesPath,
+  type IsolatedProcessResourcesPathHandle
+} from './__test-utils__/process-resources-path';
 
 const REPO_ROOT = process.cwd();
 const sha256Of = (buf: Buffer | string) => crypto.createHash('sha256').update(buf).digest('hex');
@@ -232,9 +236,11 @@ describe('S2-04 Supply-Chain HTTP Downloader & Staging Integrity (Real Local HTT
 
 describe('S2-04 Provenance Distinction (Verified vs Unverified Manual vs Tampered) & Python Integrity Gate', () => {
   let tmpDir = '';
+  let resourcesPathHandle: IsolatedProcessResourcesPathHandle;
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arc-s204-prov-'));
+    resourcesPathHandle = useIsolatedProcessResourcesPath();
     delete process.env.ARC_STRICT_MODEL_INTEGRITY;
     mockSpawn.mockReset();
     mockExec.mockReset();
@@ -247,6 +253,7 @@ describe('S2-04 Provenance Distinction (Verified vs Unverified Manual vs Tampere
     mockAppState.appPath = REPO_ROOT;
     fs.rmSync(tmpDir, { recursive: true, force: true });
     vi.restoreAllMocks();
+    resourcesPathHandle?.restore();
   });
 
   it('marks tampered official files as tampered and keeps manual models unverified_manual even after runtime validation', async () => {
@@ -315,7 +322,7 @@ describe('S2-04 Provenance Distinction (Verified vs Unverified Manual vs Tampere
     const targetSync = path.join(tmpDir, 'sync-out');
     fs.mkdirSync(targetSync, { recursive: true });
     mockAppState.isPackaged = true;
-    (process as any).resourcesPath = tmpDir;
+    resourcesPathHandle.set(tmpDir);
     syncPythonFiles((rel) => (rel === '.' ? targetSync : path.join(tmpDir, rel)), fakeWin);
     expect(fs.existsSync(path.join(targetSync, 'tts_dict_loader.py'))).toBe(false);
 

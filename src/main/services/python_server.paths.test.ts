@@ -23,23 +23,27 @@ vi.mock('electron', () => ({
 import { PythonServerService, SILERO_PACKAGED_MODEL_REL_PATH } from './python_server.service';
 import { prepareTtsDictsSpawnEnv } from './python_sync.util';
 import { resolveTestPythonBin, buildPythonUtf8Env } from './__test-utils__/python-test-env';
+import {
+  useIsolatedProcessResourcesPath,
+  type IsolatedProcessResourcesPathHandle
+} from './__test-utils__/process-resources-path';
 
 describe('Task 2.1 — package.json build.extraResources, PythonServerService paths & silero_server.py model resolution', () => {
   let tempRoot: string;
-  let origResourcesPath: string | undefined;
+  let resourcesPathHandle: IsolatedProcessResourcesPathHandle;
   let origNodeEnv: string | undefined;
   let origModelPathEnv: string | undefined;
 
   beforeEach(() => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'arc-task21-paths-'));
-    origResourcesPath = (process as any).resourcesPath;
+    resourcesPathHandle = useIsolatedProcessResourcesPath();
     origNodeEnv = process.env.NODE_ENV;
     origModelPathEnv = process.env.ARC_SILERO_MODEL_PATH;
     delete process.env.ARC_SILERO_MODEL_PATH;
   });
 
   afterEach(() => {
-    (process as any).resourcesPath = origResourcesPath;
+    resourcesPathHandle?.restore();
     process.env.NODE_ENV = origNodeEnv;
     if (origModelPathEnv === undefined) {
       delete process.env.ARC_SILERO_MODEL_PATH;
@@ -170,7 +174,7 @@ describe('Task 2.1 — package.json build.extraResources, PythonServerService pa
     mockAppState.isPackaged = true;
     mockAppState.appPath = fakeAsarDir;
     process.env.NODE_ENV = 'production';
-    (process as any).resourcesPath = fakeResourcesDir;
+    resourcesPathHandle.set(fakeResourcesDir);
 
     const resolved = PythonServerService.resolveSileroModelPath();
     expect(resolved).toBe(expectedModelInPackaged);
@@ -191,7 +195,7 @@ describe('Task 2.1 — package.json build.extraResources, PythonServerService pa
     mockAppState.isPackaged = true;
     mockAppState.appPath = fakeAsarDir;
     process.env.NODE_ENV = 'production';
-    (process as any).resourcesPath = fakeResourcesDir;
+    resourcesPathHandle.set(fakeResourcesDir);
 
     const resolved = PythonServerService.getPath('silero_server.py');
     expect(resolved).toBe(resourceScript);
@@ -206,7 +210,7 @@ describe('Task 2.1 — package.json build.extraResources, PythonServerService pa
     mockAppState.isPackaged = false;
     mockAppState.appPath = process.cwd();
     process.env.NODE_ENV = 'development';
-    (process as any).resourcesPath = fakeResourcesDir;
+    resourcesPathHandle.set(fakeResourcesDir);
 
     const resolved = PythonServerService.getPath('silero_server.py');
     expect(resolved).toBe(path.join(process.cwd(), 'silero_server.py'));
@@ -235,7 +239,7 @@ describe('Task 2.1 — package.json build.extraResources, PythonServerService pa
     mockAppState.isPackaged = true;
     mockAppState.appPath = fakeAsarDir; // Note: fakeAsarDir has NO files inside!
     process.env.NODE_ENV = 'production';
-    (process as any).resourcesPath = fakeResourcesDir;
+    resourcesPathHandle.set(fakeResourcesDir);
 
     const sendMock = vi.fn();
 
@@ -342,7 +346,7 @@ describe('Task 2.1 — package.json build.extraResources, PythonServerService pa
 
 describe('S2-01 — TTS dictionaries packaging, Main resolution & Python loader runtime', () => {
   let tempRoot: string;
-  let origResourcesPath: string | undefined;
+  let resourcesPathHandle: IsolatedProcessResourcesPathHandle;
   let origNodeEnv: string | undefined;
   let origDictsEnv: string | undefined;
   let origUserDictsEnv: string | undefined;
@@ -360,7 +364,7 @@ describe('S2-01 — TTS dictionaries packaging, Main resolution & Python loader 
 
   beforeEach(() => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'arc-s201-dicts-'));
-    origResourcesPath = (process as any).resourcesPath;
+    resourcesPathHandle = useIsolatedProcessResourcesPath();
     origNodeEnv = process.env.NODE_ENV;
     origDictsEnv = process.env.ARC_TTS_DICTS_DIR;
     origUserDictsEnv = process.env.ARC_TTS_USER_DICTS_DIR;
@@ -371,7 +375,7 @@ describe('S2-01 — TTS dictionaries packaging, Main resolution & Python loader 
   });
 
   afterEach(() => {
-    (process as any).resourcesPath = origResourcesPath;
+    resourcesPathHandle?.restore();
     process.env.NODE_ENV = origNodeEnv;
     const restoreEnv = (key: string, val: string | undefined) => {
       if (val === undefined) delete process.env[key];
@@ -439,7 +443,7 @@ describe('S2-01 — TTS dictionaries packaging, Main resolution & Python loader 
     mockAppState.isPackaged = true;
     mockAppState.appPath = fakeUserData;
     process.env.NODE_ENV = 'production';
-    (process as any).resourcesPath = fakeRes;
+    resourcesPathHandle.set(fakeRes);
 
     const pkgResolved = PythonServerService.resolveTtsDictsPaths();
     expect(pkgResolved.bundledExists).toBe(true);
@@ -626,7 +630,7 @@ print(json.dumps({'diag': diag, 'prep': prep}, ensure_ascii=False))
     mockAppState.isPackaged = true;
     mockAppState.appPath = fakeUserData;
     process.env.NODE_ENV = 'production';
-    (process as any).resourcesPath = fakeRes;
+    resourcesPathHandle.set(fakeRes);
 
     const { dictsPaths, spawnEnv } = prepareTtsDictsSpawnEnv((rel) => PythonServerService.getPath(rel), {});
     expect(dictsPaths.bundledExists).toBe(true);
@@ -637,6 +641,52 @@ print(json.dumps({'diag': diag, 'prep': prep}, ensure_ascii=False))
     expect(spawnEnv.ARC_TTS_USER_DICTS_DIR).toBe(path.join(fakeUserData, 'tts_dicts'));
     expect(spawnEnv.ARC_TTS_LOGS_DIR).toBe(path.join(fakeUserData, 'logs'));
     expect(spawnEnv.ARC_TTS_CACHE_DIR).toBe(path.join(fakeUserData, 'tts_cache'));
+  });
+
+  it('ARC-073.1: isolates process.resourcesPath even when underlying process descriptor is read-only and non-configurable (Electron ABI 132)', () => {
+    const outerProcess = globalThis.process;
+    const simulatedElectronProcess = Object.create(outerProcess, {
+      resourcesPath: {
+        value: 'C:\\electron\\readonly-resources',
+        writable: false,
+        enumerable: true,
+        configurable: false
+      }
+    }) as NodeJS.Process & { resourcesPath?: string };
+
+    // Confirm direct strict-mode assignment to simulatedElectronProcess throws TypeError
+    expect(() => {
+      (simulatedElectronProcess as any).resourcesPath = 'C:\\should-throw';
+    }).toThrowError(TypeError);
+
+    globalThis.process = simulatedElectronProcess;
+    try {
+      const nestedHandle = useIsolatedProcessResourcesPath();
+      try {
+        expect(nestedHandle.get()).toBe('C:\\electron\\readonly-resources');
+
+        const fakeRes = path.join(tempRoot, 'electron-abi132-res');
+        const fakeUserData = path.join(tempRoot, 'electron-abi132-userData');
+        const packagedScript = path.join(fakeRes, 'silero_server.py');
+        const packagedDicts = path.join(fakeRes, 'Voice', 'dicts');
+        fs.mkdirSync(packagedDicts, { recursive: true });
+        fs.writeFileSync(packagedScript, '# electron abi 132 packaged script');
+
+        mockAppState.isPackaged = true;
+        mockAppState.appPath = fakeUserData;
+        process.env.NODE_ENV = 'production';
+        nestedHandle.set(fakeRes);
+
+        expect(PythonServerService.getPath('silero_server.py')).toBe(packagedScript);
+        expect(PythonServerService.resolveTtsDictsPaths().bundledDictsDir).toBe(packagedDicts);
+      } finally {
+        nestedHandle.restore();
+      }
+      expect(globalThis.process).toBe(simulatedElectronProcess);
+      expect(simulatedElectronProcess.resourcesPath).toBe('C:\\electron\\readonly-resources');
+    } finally {
+      globalThis.process = outerProcess;
+    }
   });
 
   it.skipIf(!hasPython)(

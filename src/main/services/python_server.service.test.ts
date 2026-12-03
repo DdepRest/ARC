@@ -50,16 +50,20 @@ vi.mock('electron', () => ({
 
 import { PythonServerService } from './python_server.service';
 import { ensureDependenciesAsync, resetDependencyInstallerForTests } from './python_deps.util';
+import {
+  useIsolatedProcessResourcesPath,
+  type IsolatedProcessResourcesPathHandle
+} from './__test-utils__/process-resources-path';
 
 describe('Task 2.1 — PythonServerService.start() spawn env propagation', () => {
   let tempRoot: string;
-  let origResourcesPath: string | undefined;
+  let resourcesPathHandle: IsolatedProcessResourcesPathHandle;
   let origNodeEnv: string | undefined;
   let origModelEnv: string | undefined;
 
   beforeEach(() => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'arc-task21-srv-'));
-    origResourcesPath = (process as any).resourcesPath;
+    resourcesPathHandle = useIsolatedProcessResourcesPath(tempRoot);
     origNodeEnv = process.env.NODE_ENV;
     origModelEnv = process.env.ARC_SILERO_MODEL_PATH;
     delete process.env.ARC_SILERO_MODEL_PATH;
@@ -67,7 +71,6 @@ describe('Task 2.1 — PythonServerService.start() spawn env propagation', () =>
     process.env.NODE_ENV = 'production';
     mockAppState.isPackaged = true;
     mockAppState.appPath = path.join(tempRoot, 'app.asar');
-    (process as any).resourcesPath = tempRoot;
     vi.spyOn(process, 'cwd').mockReturnValue(tempRoot);
 
     copyRealPythonBundle(tempRoot);
@@ -112,7 +115,6 @@ describe('Task 2.1 — PythonServerService.start() spawn env propagation', () =>
 
   afterEach(() => {
     PythonServerService.stop();
-    (process as any).resourcesPath = origResourcesPath;
     process.env.NODE_ENV = origNodeEnv;
     if (origModelEnv === undefined) {
       delete process.env.ARC_SILERO_MODEL_PATH;
@@ -120,6 +122,7 @@ describe('Task 2.1 — PythonServerService.start() spawn env propagation', () =>
       process.env.ARC_SILERO_MODEL_PATH = origModelEnv;
     }
     vi.restoreAllMocks();
+    resourcesPathHandle?.restore();
     try {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     } catch {}
@@ -171,10 +174,12 @@ describe('Task 2.1 — PythonServerService.start() spawn env propagation', () =>
 
 describe('Task 2.3 — PythonServerService.resolvePythonExe()', () => {
   let tempRoot: string;
+  let resourcesPathHandle: IsolatedProcessResourcesPathHandle;
   let origPlatform: PropertyDescriptor | undefined;
 
   beforeEach(() => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'arc-task23-resolve-'));
+    resourcesPathHandle = useIsolatedProcessResourcesPath();
     mockAppState.isPackaged = false;
     mockAppState.appPath = tempRoot;
     vi.spyOn(process, 'cwd').mockReturnValue(tempRoot);
@@ -184,6 +189,8 @@ describe('Task 2.3 — PythonServerService.resolvePythonExe()', () => {
 
   afterEach(() => {
     if (origPlatform) Object.defineProperty(process, 'platform', origPlatform);
+    vi.restoreAllMocks();
+    resourcesPathHandle?.restore();
     try {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     } catch {}
@@ -196,7 +203,7 @@ describe('Task 2.3 — PythonServerService.resolvePythonExe()', () => {
     fs.mkdirSync(path.dirname(embedPath), { recursive: true });
     fs.writeFileSync(embedPath, '#!mock python embed');
 
-    (process as any).resourcesPath = tempRoot;
+    resourcesPathHandle.set(tempRoot);
 
     const resolved = PythonServerService.resolvePythonExe();
     expect(resolved).not.toBeNull();
