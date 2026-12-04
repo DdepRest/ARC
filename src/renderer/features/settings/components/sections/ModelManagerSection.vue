@@ -329,9 +329,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
-import { MODEL_REGISTRY, type ModelType } from './model-hub.registry';
-import { useModelHubSession, getQuantCompatibility } from '../../composables/useModelHubSession';
+import { computed, onMounted } from 'vue';
+import { useModelHubSession } from '../../composables/useModelHubSession';
+import { useModelManagerConfig } from '../../composables/useModelManagerConfig';
 import SettingsSectionHeader from '../SettingsSectionHeader.vue';
 import SettingsGroup from '../primitives/SettingsGroup.vue';
 import CrossLink from '../primitives/CrossLink.vue';
@@ -340,157 +340,34 @@ import ModelCard from './models/ModelCard.vue';
 import { Cpu, CheckCircle, Loader2, HardDrive, RefreshCw, AlertTriangle, FolderOpen } from 'lucide-vue-next';
 
 const {
+  downloadStore, systemRamGb, systemVramGb, useGpuCalc, targetMemoryGb,
+  diskCheckStatus, diskCheckError, downloadState, modelIntegrityMap,
+  quantStateMap, sttDownloadState, ttsVerificationStatus, confirmLowRam,
+  downloadActionError, installedQuantsCount, compatibleCount,
+  isQuantDownloading, getQuantProgress, cancelActiveDownload,
+  checkAllStatuses, downloadQuant, initializeSession
+} = useModelHubSession();
+
+const {
+  activeFilter, searchQuery, sortBy, sizeFilter, onlyCompatible, filters,
+  setSortBy, setSizeFilter, resetFilters, totalModelsCount, filteredModels,
+  hasAnyActiveDownload, activeDownloadLabel, activeDownloadPercent,
+  modelsHeaderStatus, diskBannerStyle
+} = useModelManagerConfig({
   downloadStore,
-  systemRamGb,
   systemVramGb,
   useGpuCalc,
   targetMemoryGb,
   diskCheckStatus,
   diskCheckError,
-  downloadState,
-  modelIntegrityMap,
-  quantStateMap,
   sttDownloadState,
-  ttsVerificationStatus,
-  confirmLowRam,
-  downloadActionError,
-  installedQuantsCount,
-  compatibleCount,
-  isQuantDownloading,
-  getQuantProgress,
-  cancelActiveDownload,
-  checkAllStatuses,
-  downloadQuant,
-  initializeSession
-} = useModelHubSession();
+  installedQuantsCount
+});
 
-const activeFilter = ref<ModelType | 'all'>('all');
-const searchQuery = ref('');
-const sortBy = ref<'quality' | 'speed' | 'size'>('quality');
-const sizeFilter = ref<'all' | '<1' | '1-4' | '4-8' | '>8'>('all');
-const onlyCompatible = ref(false);
-
-const setSortBy = (val: string) => { sortBy.value = val as 'quality' | 'speed' | 'size'; };
-const setSizeFilter = (val: string) => { sizeFilter.value = val as 'all' | '<1' | '1-4' | '4-8' | '>8'; };
-
-const filters = [
-  { id: 'all', name: 'Все' },
-  { id: 'llm-gguf', name: 'LLM' },
-  { id: 'stt-streaming', name: 'STT' },
-  { id: 'tts', name: 'TTS' }
-] as const;
-
-const resetFilters = () => {
-  activeFilter.value = 'all';
-  searchQuery.value = '';
-  sizeFilter.value = 'all';
-  onlyCompatible.value = false;
-};
-
-const totalModelsCount = computed(() => MODEL_REGISTRY.length);
 const canOpenDataFolder = computed(() => typeof window !== 'undefined' && typeof (window.api as any)?.openDataFolder === 'function');
 const openDataFolder = () => {
   if (canOpenDataFolder.value) (window.api as any).openDataFolder().catch(() => {});
 };
-
-const activeSttDownload = computed(() => {
-  const entries = Object.entries(sttDownloadState.value);
-  const found = entries.find(([, v]) => v?.downloading);
-  return found ? { id: found[0], ...found[1] } : null;
-});
-
-const hasAnyActiveDownload = computed(() => downloadStore.isDownloading || Boolean(activeSttDownload.value));
-const activeDownloadLabel = computed(() => activeSttDownload.value?.id || downloadStore.currentFilename || 'модель');
-const activeDownloadPercent = computed(() => {
-  if (activeSttDownload.value) return String(Math.round(activeSttDownload.value.percent || 0));
-  return downloadStore.progressPercent;
-});
-
-const modelsHeaderStatus = computed(() => {
-  if (hasAnyActiveDownload.value) {
-    return {
-      label: downloadStore.isPausedForVoice ? 'ПАУЗА (ГОЛОС)' : `ЗАГРУЗКА ${activeDownloadPercent.value}%`,
-      tone: 'warn' as const
-    };
-  }
-  if (diskCheckStatus.value === 'CHECKING') return { label: 'ПРОВЕРКА ДИСКА', tone: 'warn' as const };
-  if (diskCheckStatus.value === 'ERROR') return { label: 'ОШИБКА ДИСКА', tone: 'err' as const };
-  if (diskCheckStatus.value === 'UNAVAILABLE') return { label: 'IPC НЕДОСТУПЕН', tone: 'warn' as const };
-  if (diskCheckStatus.value === 'SYNCED') return { label: `НА ДИСКЕ: ${installedQuantsCount.value}`, tone: 'ok' as const };
-  return { label: 'НЕ ПРОВЕРЕНО', tone: 'off' as const };
-});
-
-const diskBannerStyle = computed(() => {
-  if (diskCheckStatus.value === 'CHECKING') {
-    return {
-      iconCls: 'text-[var(--status-warn)]',
-      title: 'Проверка каталога моделей...',
-      subtitle: 'Сканирование установленных GGUF/STT весов и проверка статуса подсистем.'
-    };
-  }
-  if (diskCheckStatus.value === 'ERROR') {
-    return {
-      iconCls: 'text-[var(--status-err)]',
-      title: 'Ошибка проверки локального хранилища',
-      subtitle: diskCheckError.value || 'Не удалось прочитать файлы моделей на диске.'
-    };
-  }
-  if (diskCheckStatus.value === 'UNAVAILABLE') {
-    return {
-      iconCls: 'text-[var(--status-warn)]',
-      title: 'Локальная проверка недоступна (режим предпросмотра)',
-      subtitle: 'Файловая система Electron IPC недоступна в текущем браузерном окружении.'
-    };
-  }
-  if (diskCheckStatus.value === 'SYNCED') {
-    const memLabel = targetMemoryGb.value !== null
-      ? `Совместимость под ${targetMemoryGb.value} ГБ (${useGpuCalc.value && systemVramGb.value ? 'VRAM' : 'ОЗУ'}).`
-      : 'Профиль памяти не определён (совместимость помечена как неизвестная).';
-    return {
-      iconCls: 'text-[var(--status-ok)]',
-      title: 'Активных загрузок нет · Хранилище синхронизировано',
-      subtitle: `Проверено на диске: ${installedQuantsCount.value}. ${memLabel}`
-    };
-  }
-  return {
-    iconCls: 'text-[var(--arc-text-muted)]',
-    title: 'Состояние хранилища не проверено',
-    subtitle: 'Нажмите «Проверить диск» для сканирования установленных моделей.'
-  };
-});
-
-const filteredModels = computed(() => {
-  let list = MODEL_REGISTRY;
-  if (activeFilter.value !== 'all') list = list.filter(m => m.type === activeFilter.value);
-  if (searchQuery.value) {
-    const q = searchQuery.value.toLowerCase();
-    list = list.filter(m => m.name.toLowerCase().includes(q) || m.vendor.toLowerCase().includes(q));
-  }
-  if (onlyCompatible.value && targetMemoryGb.value !== null) {
-    list = list.filter(m => m.quants.some(q => getQuantCompatibility(q.minRamGb, targetMemoryGb.value) === 'COMPATIBLE'));
-  }
-  if (sizeFilter.value !== 'all') {
-    list = list.filter(m => {
-      const minSize = Math.min(...m.quants.map(q => q.sizeBytes));
-      const gb = minSize / (1024 * 1024 * 1024);
-      if (sizeFilter.value === '<1') return gb < 1;
-      if (sizeFilter.value === '1-4') return gb >= 1 && gb <= 4;
-      if (sizeFilter.value === '4-8') return gb > 4 && gb <= 8;
-      if (sizeFilter.value === '>8') return gb > 8;
-      return true;
-    });
-  }
-  return [...list].sort((a, b) => {
-    if (sortBy.value === 'quality') return b.qualityStars - a.qualityStars;
-    if (sortBy.value === 'speed') return b.speedStars - a.speedStars;
-    if (sortBy.value === 'size') {
-      const minA = Math.min(...a.quants.map(q => q.sizeBytes));
-      const minB = Math.min(...b.quants.map(q => q.sizeBytes));
-      return minA - minB;
-    }
-    return 0;
-  });
-});
 
 onMounted(() => {
   initializeSession();

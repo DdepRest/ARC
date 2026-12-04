@@ -38,7 +38,6 @@ const IGNORE_FILES = new Set([
   'src/renderer/components/reactor/reactorTextures.ts',
   'src/renderer/components/reactor/useReactor3D.ts',
   'src/renderer/features/chat/components/SessionSidebar.vue',
-  'src/renderer/features/settings/components/sections/ModelManagerSection.vue',
   'src/renderer/features/settings/stores/settings.store.ts',
   'src/renderer/features/tasks/stores/tasks.store.ts',
   'src/renderer/layouts/components/MusicCapsuleWidget.vue',
