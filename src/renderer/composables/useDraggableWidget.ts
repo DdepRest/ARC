@@ -3,7 +3,7 @@ import { useSettingsStore } from '../features/settings/stores/settings.store';
 import {
   type WidgetAnchor,
   type WidgetPositionData,
-  type WidgetDefaultPosition,
+  type WidgetDefaultPos,
   type WidgetRegistryRect,
   resolveViewportDimensions,
   resolveInitialWidgetAnchor,
@@ -25,7 +25,7 @@ const widgetRegistry = new Map<string, WidgetRegistryRect>();
 
 export function useDraggableWidget(
   storageKey: string,
-  defaultPos: WidgetDefaultPosition,
+  defaultPos: WidgetDefaultPos,
   widgetRef?: Ref<HTMLElement | null>
 ) {
   const settingsStore = useSettingsStore();
@@ -43,10 +43,10 @@ export function useDraggableWidget(
   const isSnapped = ref(false);
 
   const getViewport = () =>
-    resolveViewportDimensions(
-      typeof window !== 'undefined' ? window.innerWidth : undefined,
-      typeof window !== 'undefined' ? window.innerHeight : undefined
-    );
+    resolveViewportDimensions({
+      screenW: typeof window !== 'undefined' ? window.innerWidth : undefined,
+      screenH: typeof window !== 'undefined' ? window.innerHeight : undefined
+    });
 
   const updateCachedDimensions = () => {
     if (widgetRef && widgetRef.value) {
@@ -68,7 +68,7 @@ export function useDraggableWidget(
     w = cachedWidth,
     h = cachedHeight
   ): { x: number; y: number } =>
-    computeAbsoluteWidgetPosition(anchor, offsetX, offsetY, w, h, getViewport());
+    computeAbsoluteWidgetPosition({ anchor, offsetX, offsetY, width: w, height: h, viewport: getViewport() });
 
   const computeAnchorFromAbsolute = (
     absX: number,
@@ -76,7 +76,7 @@ export function useDraggableWidget(
     w = cachedWidth,
     h = cachedHeight
   ): { anchor: WidgetAnchor; offsetX: number; offsetY: number } =>
-    computeAnchorFromAbsolutePosition(absX, absY, w, h, getViewport());
+    computeAnchorFromAbsolutePosition({ absX, absY, width: w, height: h, viewport: getViewport() });
 
   const getTopSafeMargin = () => computeTopSafeMargin(settingsStore.tabBarPosition);
 
@@ -87,10 +87,10 @@ export function useDraggableWidget(
       width: cachedWidth,
       height: cachedHeight,
       storageKey,
+      registry: widgetRegistry,
       isBottom: defaultPos.isBottom,
       topSafeMargin: getTopSafeMargin(),
-      viewport: getViewport(),
-      registry: widgetRegistry
+      viewport: getViewport()
     });
 
   const calculateDefaultPosition = () => {
@@ -100,16 +100,23 @@ export function useDraggableWidget(
       width,
       height,
       storageKey,
+      registry: widgetRegistry,
       topSafeMargin: getTopSafeMargin(),
-      viewport: getViewport(),
-      registry: widgetRegistry
+      viewport: getViewport()
     });
     isSnapped.value = result.snapped;
     return { x: result.x, y: result.y };
   };
 
   const clampPosition = (currentX: number, currentY: number) =>
-    clampWidgetPosition(currentX, currentY, cachedWidth, cachedHeight, getTopSafeMargin(), getViewport());
+    clampWidgetPosition({
+      currentX,
+      currentY,
+      width: cachedWidth,
+      height: cachedHeight,
+      topSafeMargin: getTopSafeMargin(),
+      viewport: getViewport()
+    });
 
   const applySnapping = (rawX: number, rawY: number) => {
     const result = applyWidgetSnapping({
@@ -118,9 +125,9 @@ export function useDraggableWidget(
       width: cachedWidth,
       height: cachedHeight,
       storageKey,
+      registry: widgetRegistry,
       topSafeMargin: getTopSafeMargin(),
-      viewport: getViewport(),
-      registry: widgetRegistry
+      viewport: getViewport()
     });
     isSnapped.value = result.snapped;
     return { x: result.x, y: result.y };

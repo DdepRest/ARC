@@ -3,6 +3,7 @@ import { useUIStore } from '../../stores/ui.store';
 import { useSettingsStore } from '../../features/settings/stores/settings.store';
 import { useKeyboard } from '../../composables/useKeyboard';
 import { useElectron } from '../../composables/useElectron';
+import { useCommandCenterMusic } from './useCommandCenterMusic';
 
 export interface Toast {
   id: string;
@@ -76,28 +77,19 @@ export function useCommandCenter() {
     windowHeight.value = window.innerHeight;
   };
 
-  // Music Lyrics Sync
-  const visibleLyrics = computed(() => {
-    if (!uiStore.musicLyrics) return [];
-    const lines = uiStore.musicLyrics.split('\n').map(l => l.trim()).filter(l => l);
-    if (lines.length === 0) return [];
-    
-    const duration = uiStore.musicDuration || 1;
-    const current = uiStore.musicCurrentTime || 0;
-    
-    const progress = Math.max(0, Math.min(1, current / duration));
-    let lineIndex = Math.floor(progress * lines.length);
-    
-    if (lineIndex >= lines.length) lineIndex = lines.length - 1;
-    
-    const start = Math.max(0, lineIndex - 2);
-    const end = Math.min(lines.length, start + 5);
-    
-    return lines.slice(start, end).map((text, i) => ({
-      text,
-      isCenter: (start + i) === lineIndex
-    }));
-  });
+  const {
+    visibleLyrics,
+    isMediaCommandPending,
+    toggleMusic,
+    nextTrack,
+    prevTrack,
+    seekTrack,
+    toggleShuffle,
+    toggleRepeat,
+    toggleLike,
+    toggleMute,
+    handleVolumeInput
+  } = useCommandCenterMusic({ uiStore, showToast });
 
   // Compute Core location (Centered with clean clearance under top bar)
   const coreCenter = computed(() => {
@@ -118,7 +110,7 @@ export function useCommandCenter() {
     const c = coreCenter.value;
     let scale = 1.0;
     let opacity = 1.0;
-    let filter = 'none';
+    const filter = 'none';
 
     if (isCanvasActive.value) {
       scale = 1.15;
@@ -182,322 +174,6 @@ export function useCommandCenter() {
     const mins = Math.floor(seconds / 60);
     const secs = Math.floor(seconds % 60);
     return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
-  };
-
-  const isMediaCommandPending = ref(false);
-  let volumeTxId = 0;
-
-  const vkControlWithTimeout = async (
-    action: import('../../../shared/types/ipc').VkCommandAction, 
-    data?: import('../../../shared/types/ipc').VkControlPayload
-  ): Promise<import('../../../shared/types/ipc').VkSendResult> => {
-    if (!window.api?.vkControl) {
-      throw new Error('API not available');
-    }
-    const timeoutMs = 4000;
-    let timerId: NodeJS.Timeout | undefined;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timerId = setTimeout(() => {
-        reject(new Error('TIMEOUT'));
-      }, timeoutMs);
-    });
-    try {
-      return await Promise.race([
-        data !== undefined ? window.api.vkControl(action, data) : window.api.vkControl(action),
-        timeoutPromise
-      ]);
-    } finally {
-      if (timerId) clearTimeout(timerId);
-    }
-  };
-
-  const toggleMusic = async () => {
-    if (!uiStore.vkActive) {
-      uiStore.showToast('Откройте вкладку VK Музыка в браузере', 'info');
-      return;
-    }
-    if (isMediaCommandPending.value) return;
-    isMediaCommandPending.value = true;
-    uiStore.musicLastLocalCommandAt = Date.now();
-    try {
-      if (typeof window.api?.vkControl === 'function') {
-        const action = uiStore.musicState === 'playing' ? 'pause' : 'play';
-        const res = await vkControlWithTimeout(action);
-        if (res && res.success) {
-          uiStore.setMusicState(uiStore.musicState === 'playing' ? 'paused' : 'playing');
-        } else {
-          showToast('Не удалось изменить статус воспроизведения VK', 'error');
-        }
-      }
-    } catch (e: unknown) {
-      console.error(e);
-      const errMessage = e instanceof Error ? e.message : String(e);
-      if (errMessage === 'TIMEOUT') {
-        showToast('Превышено время ожидания VK. Управление возвращено.', 'error');
-      } else {
-        showToast('Ошибка отправки команды VK', 'error');
-      }
-    } finally {
-      isMediaCommandPending.value = false;
-    }
-  };
-
-  const nextTrack = async () => {
-    if (isMediaCommandPending.value) return;
-    if (!uiStore.vkActive) {
-      showToast('Откройте вкладку VK Музыка в браузере', 'info');
-      return;
-    }
-    isMediaCommandPending.value = true;
-    try {
-      if (typeof window.api?.vkControl === 'function') {
-        const res = await vkControlWithTimeout('next');
-        if (res && res.success) {
-          uiStore.setMusicState('playing');
-        } else {
-          showToast('Не удалось переключить трек VK', 'error');
-        }
-      }
-    } catch (e: unknown) {
-      console.error(e);
-      const errMessage = e instanceof Error ? e.message : String(e);
-      if (errMessage === 'TIMEOUT') {
-        showToast('Превышено время ожидания VK. Управление возвращено.', 'error');
-      } else {
-        showToast('Ошибка отправки команды VK', 'error');
-      }
-    } finally {
-      isMediaCommandPending.value = false;
-    }
-  };
-
-  const prevTrack = async () => {
-    if (isMediaCommandPending.value) return;
-    if (!uiStore.vkActive) {
-      showToast('Откройте вкладку VK Музыка в браузере', 'info');
-      return;
-    }
-    isMediaCommandPending.value = true;
-    try {
-      if (typeof window.api?.vkControl === 'function') {
-        const res = await vkControlWithTimeout('prev');
-        if (res && res.success) {
-          uiStore.setMusicState('playing');
-        } else {
-          showToast('Не удалось переключить трек VK', 'error');
-        }
-      }
-    } catch (e: unknown) {
-      console.error(e);
-      const errMessage = e instanceof Error ? e.message : String(e);
-      if (errMessage === 'TIMEOUT') {
-        showToast('Превышено время ожидания VK. Управление возвращено.', 'error');
-      } else {
-        showToast('Ошибка отправки команды VK', 'error');
-      }
-    } finally {
-      isMediaCommandPending.value = false;
-    }
-  };
-
-  const seekTrack = async (percentage: number) => {
-    if (isMediaCommandPending.value) return;
-    const clampedPct = Math.min(100, Math.max(0, Number(percentage) || 0));
-    if (!uiStore.vkActive && uiStore.musicDuration <= 0) {
-      showToast('Откройте вкладку VK Музыка в браузере', 'info');
-      return;
-    }
-    isMediaCommandPending.value = true;
-    try {
-      if (uiStore.vkActive && typeof window.api?.vkControl === 'function') {
-        const res = await vkControlWithTimeout('seek', { percentage: clampedPct });
-        if (res && res.success) {
-          uiStore.musicLastSeekTime = Date.now();
-          uiStore.musicCurrentTime = Math.floor((clampedPct / 100) * uiStore.musicDuration);
-        } else {
-          showToast('Не удалось перемотать трек VK', 'error');
-        }
-      } else if (uiStore.musicDuration > 0) {
-        uiStore.musicLastSeekTime = Date.now();
-        uiStore.musicCurrentTime = Math.floor((clampedPct / 100) * uiStore.musicDuration);
-      }
-    } catch (e: unknown) {
-      console.error(e);
-      const errMessage = e instanceof Error ? e.message : String(e);
-      if (errMessage === 'TIMEOUT') {
-        showToast('Превышено время ожидания VK. Управление возвращено.', 'error');
-      } else {
-        showToast('Ошибка отправки команды VK', 'error');
-      }
-    } finally {
-      isMediaCommandPending.value = false;
-    }
-  };
-
-  const toggleShuffle = async () => {
-    if (isMediaCommandPending.value) return;
-    isMediaCommandPending.value = true;
-    try {
-      if (uiStore.vkActive && typeof window.api?.vkControl === 'function') {
-        const nextVal = !uiStore.musicShuffled;
-        const res = await vkControlWithTimeout('shuffle');
-        if (res && res.success) {
-          uiStore.setMusicShuffled(nextVal);
-        } else {
-          showToast('Не удалось изменить режим перемешивания VK', 'error');
-        }
-      }
-    } catch (e: unknown) {
-      console.error(e);
-      const errMessage = e instanceof Error ? e.message : String(e);
-      if (errMessage === 'TIMEOUT') {
-        showToast('Превышено время ожидания VK. Управление возвращено.', 'error');
-      } else {
-        showToast('Ошибка отправки команды VK', 'error');
-      }
-    } finally {
-      isMediaCommandPending.value = false;
-    }
-  };
-
-  const toggleRepeat = async () => {
-    if (isMediaCommandPending.value) return;
-    isMediaCommandPending.value = true;
-    try {
-      if (uiStore.vkActive && typeof window.api?.vkControl === 'function') {
-        let nextMode: 'off' | 'track' | 'playlist' = 'off';
-        const current = uiStore.musicRepeated;
-        if (current === 'off' || current === false) {
-          nextMode = 'playlist';
-        } else if (current === 'playlist') {
-          nextMode = 'track';
-        } else {
-          nextMode = 'off';
-        }
-        const res = await vkControlWithTimeout('repeat');
-        if (res && res.success) {
-          uiStore.setMusicRepeated(nextMode);
-        } else {
-          showToast('Не удалось изменить режим повтора VK', 'error');
-        }
-      }
-    } catch (e: unknown) {
-      console.error(e);
-      const errMessage = e instanceof Error ? e.message : String(e);
-      if (errMessage === 'TIMEOUT') {
-        showToast('Превышено время ожидания VK. Управление возвращено.', 'error');
-      } else {
-        showToast('Ошибка отправки команды VK', 'error');
-      }
-    } finally {
-      isMediaCommandPending.value = false;
-    }
-  };
-
-  const toggleLike = async () => {
-    if (isMediaCommandPending.value) return;
-    if (!uiStore.vkActive) {
-      showToast('Для добавления трека откройте вкладку VK Музыка в браузере', 'info');
-      return;
-    }
-    isMediaCommandPending.value = true;
-    try {
-      if (typeof window.api?.vkControl === 'function') {
-        const nextVal = !uiStore.musicLiked;
-        const action = nextVal ? 'save' : 'remove';
-        const res = await vkControlWithTimeout(action);
-        if (res && res.success) {
-          uiStore.setMusicLiked(nextVal);
-        } else {
-          showToast('Не удалось обновить избранное VK', 'error');
-        }
-      }
-    } catch (e: unknown) {
-      console.error(e);
-      const errMessage = e instanceof Error ? e.message : String(e);
-      if (errMessage === 'TIMEOUT') {
-        showToast('Превышено время ожидания VK. Управление возвращено.', 'error');
-      } else {
-        showToast('Ошибка отправки команды VK', 'error');
-      }
-    } finally {
-      isMediaCommandPending.value = false;
-    }
-  };
-
-  const prevVolume = ref(0.5);
-  const toggleMute = async () => {
-    if (isMediaCommandPending.value) return;
-    isMediaCommandPending.value = true;
-    try {
-      if (uiStore.vkActive && typeof window.api?.vkControl === 'function') {
-        if (uiStore.musicVolume > 0) {
-          const oldVol = uiStore.musicVolume;
-          prevVolume.value = oldVol;
-          const res = await vkControlWithTimeout('volume', { value: 0 });
-          if (res && res.success) {
-            uiStore.setMusicVolume(0);
-          } else {
-            showToast('Не удалось изменить громкость VK', 'error');
-          }
-        } else {
-          const targetVol = prevVolume.value;
-          const res = await vkControlWithTimeout('volume', { value: targetVol });
-          if (res && res.success) {
-            uiStore.setMusicVolume(targetVol);
-          } else {
-            showToast('Не удалось изменить громкость VK', 'error');
-          }
-        }
-      } else {
-        if (uiStore.musicVolume > 0) {
-          prevVolume.value = uiStore.musicVolume;
-          uiStore.setMusicVolume(0);
-        } else {
-          uiStore.setMusicVolume(prevVolume.value);
-        }
-      }
-    } catch (e: unknown) {
-      console.error(e);
-      const errMessage = e instanceof Error ? e.message : String(e);
-      if (errMessage === 'TIMEOUT') {
-        showToast('Превышено время ожидания VK. Управление возвращено.', 'error');
-      } else {
-        showToast('Ошибка отправки команды VK', 'error');
-      }
-    } finally {
-      isMediaCommandPending.value = false;
-    }
-  };
-
-  const handleVolumeInput = async (e: Event) => {
-    const input = e.target as HTMLInputElement;
-    const val = parseFloat(input.value);
-    const oldVol = uiStore.musicVolume;
-    
-    uiStore.setMusicVolume(val);
-
-    if (uiStore.vkActive && window.api?.vkControl) {
-      volumeTxId++;
-      const currentTxId = volumeTxId;
-      try {
-        const res = await window.api.vkControl('volume', { value: val });
-        if (currentTxId !== volumeTxId) {
-          return;
-        }
-        if (!res || !res.success) {
-          uiStore.setMusicVolume(oldVol);
-          input.value = String(oldVol);
-          showToast('Не удалось изменить громкость VK', 'error');
-        }
-      } catch (err: unknown) {
-        if (currentTxId === volumeTxId) {
-          uiStore.setMusicVolume(oldVol);
-          input.value = String(oldVol);
-          showToast('Ошибка отправки команды VK', 'error');
-        }
-      }
-    }
   };
 
   // File searching & actions

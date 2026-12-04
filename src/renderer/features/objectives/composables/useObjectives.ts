@@ -1,12 +1,11 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useUIStore } from '../../../stores/ui.store';
 import { useSettingsStore } from '../../settings/stores/settings.store';
-import { useObjectiveRouteLayout } from './useObjectiveRouteLayout';
+import { useObjectiveRouteGraph } from './useObjectiveRouteGraph';
 
 export function useObjectives() {
   const uiStore = useUIStore();
   const settingsStore = useSettingsStore();
-  const routeLayout = useObjectiveRouteLayout();
 
   const safeSlice = (val: any, start: number, end?: number): string => {
     if (val === null || val === undefined) return '';
@@ -20,8 +19,6 @@ export function useObjectives() {
   const graph = ref<{ nodes: any[]; links: any[] }>({ nodes: [], links: [] });
   const predictionNodes = ref<any[]>([]);
   const coherenceHistory = ref<any[]>([]);
-  const currentRouteMap = ref<any | null>(null);
-  const excludedNodes = ref<string[]>([]);
   const selectedObjId = ref<string | null>(null);
   const isRollingBack = ref(false);
 
@@ -38,21 +35,17 @@ export function useObjectives() {
     return objectives.value.some(o => o.status === 'DRAFT');
   });
 
-  const startDrag = (event: MouseEvent, nodeId: string) => {
-    routeLayout.startDrag(event, nodeId);
-  };
-
-  const onDragMove = (event: MouseEvent) => {
-    routeLayout.onDragMove(event, currentRouteMap.value);
-  };
-
-  const stopDrag = () => {
-    routeLayout.stopDrag();
-  };
-
-  const getNodeCoords = (id: string) => {
-    return routeLayout.getNodeCoords(id, currentRouteMap.value);
-  };
+  const {
+    currentRouteMap, excludedNodes, containerRef, draggingNodeId,
+    graphNodesScaled, graphLinksScaled, startDrag, onDragMove, stopDrag,
+    getNodeCoords, cleanupDrag, loadRouteMap, toggleNodeExclusion,
+    approveRoute, modifyRoute, declineRoute
+  } = useObjectiveRouteGraph({
+    uiStore,
+    graph,
+    selectedObjId,
+    reloadData: () => loadData()
+  });
 
   const entropyState = ref({
     entropy: 0.12,
@@ -62,13 +55,8 @@ export function useObjectives() {
     rateThrottleFactor: 1.0,
     coherenceIndex: 0.70,
     coherenceData: {
-      coherenceIndex: 0.70,
-      epCount: 0,
-      xpCount: 0,
-      spCount: 0,
-      stabilityDrift: 0.05,
-      explorationFreedom: false,
-      suppressionSensitivity: 'NORMAL'
+      coherenceIndex: 0.70, epCount: 0, xpCount: 0, spCount: 0,
+      stabilityDrift: 0.05, explorationFreedom: false, suppressionSensitivity: 'NORMAL'
     }
   });
 
@@ -136,41 +124,6 @@ export function useObjectives() {
     return decisions.value.filter(d => d.objective_id === selectedObjId.value);
   });
 
-  const graphNodesScaled = computed(() => {
-    if (!graph.value.nodes || graph.value.nodes.length === 0) return [];
-    
-    const count = graph.value.nodes.length;
-    return graph.value.nodes.map((node, index) => {
-      const angle = (index * 2 * Math.PI) / count - (Math.PI / 2);
-      const radius = count > 1 ? 32 : 0;
-      const x = 50 + radius * Math.cos(angle);
-      const y = 50 + radius * Math.sin(angle);
-      
-      return {
-        ...node,
-        x,
-        y
-      };
-    });
-  });
-
-  const graphLinksScaled = computed(() => {
-    if (!graph.value.links || graph.value.links.length === 0) return [];
-    const nodes = graphNodesScaled.value;
-    
-    return graph.value.links.map(link => {
-      const sourceNode = nodes.find(n => n.id === link.source);
-      const targetNode = nodes.find(n => n.id === link.target);
-      if (!sourceNode || !targetNode) return null;
-      return {
-        x1: `${sourceNode.x}%`,
-        y1: `${sourceNode.y}%`,
-        x2: `${targetNode.x}%`,
-        y2: `${targetNode.y}%`
-      };
-    }).filter(Boolean);
-  });
-
   let unsubRollback: (() => void) | null = null;
 
   onMounted(() => {
@@ -196,7 +149,7 @@ export function useObjectives() {
       if (unsubRollback) {
         unsubRollback();
       }
-      routeLayout.cleanupDrag();
+      cleanupDrag();
       uiStore.setRollbackProgress(null);
     });
   });
@@ -206,10 +159,10 @@ export function useObjectives() {
       try {
         const list = await window.api.objectiveGetAll();
         objectives.value = list || [];
-        
+
         const decs = await window.api.decisionGetAll();
         decisions.value = decs || [];
-        
+
         const g = await window.api.objectiveGetGraph();
         graph.value = g || { nodes: [], links: [] };
 
@@ -262,89 +215,6 @@ export function useObjectives() {
     }
   };
 
-  const loadRouteMap = async (id: string) => {
-    if (window.api && window.api.objectiveGenerateRouteMap) {
-      uiStore.setReactorState('route_generation');
-      try {
-        const rm = await window.api.objectiveGenerateRouteMap(id);
-        if (rm && rm.nodes) {
-          routeLayout.applyRouteLayout(rm.nodes, rm.edges);
-        }
-        currentRouteMap.value = rm;
-        excludedNodes.value = [];
-      } catch (err) {
-        console.error("Failed to generate route map:", err);
-        currentRouteMap.value = null;
-      } finally {
-        uiStore.setReactorState('idle');
-      }
-    }
-  };
-
-  const toggleNodeExclusion = (nodeId: string) => {
-    if (excludedNodes.value.includes(nodeId)) {
-      excludedNodes.value = excludedNodes.value.filter(nId => nId !== nodeId);
-    } else {
-      excludedNodes.value.push(nodeId);
-    }
-  };
-
-  const getOrderChanges = () => {
-    if (!currentRouteMap.value) return [];
-    return currentRouteMap.value.nodes
-      .filter((n: any) => n.type === 'DECISION' && typeof n.execution_weight === 'number')
-      .map((n: any) => ({ id: n.id, weight: n.execution_weight }));
-  };
-
-  const approveRoute = async () => {
-    if (!selectedObjId.value || !window.api) return;
-    try {
-      await window.api.objectiveApproveRoute({
-        objectiveId: selectedObjId.value,
-        changes: {
-          excludedNodes: excludedNodes.value,
-          order: getOrderChanges()
-        }
-      });
-      currentRouteMap.value = null;
-      excludedNodes.value = [];
-      await loadData();
-    } catch (err) {
-      console.error("Failed to approve route:", err);
-    }
-  };
-
-  const modifyRoute = async () => {
-    if (!selectedObjId.value || !window.api) return;
-    try {
-      await window.api.objectiveModifyRoute({
-        objectiveId: selectedObjId.value,
-        changes: {
-          excludedNodes: excludedNodes.value,
-          order: getOrderChanges()
-        }
-      });
-      await loadRouteMap(selectedObjId.value);
-      await loadData();
-    } catch (err) {
-      console.error("Failed to modify route:", err);
-    }
-  };
-
-  const declineRoute = async () => {
-    if (!selectedObjId.value || !window.api) return;
-    try {
-      await window.api.objectiveDeclineRoute({
-        objectiveId: selectedObjId.value
-      });
-      currentRouteMap.value = null;
-      excludedNodes.value = [];
-      await loadData();
-    } catch (err) {
-      console.error("Failed to decline route:", err);
-    }
-  };
-
   const openRollbackDialog = () => {
     if (!selectedObjId.value || !selectedObj.value) return;
     rollbackResult.value = null;
@@ -360,7 +230,7 @@ export function useObjectives() {
 
   const confirmRollback = async () => {
     if (!selectedObjId.value || !window.api || isRollingBack.value) return;
-    
+
     isRollingBack.value = true;
     uiStore.setRollbackProgress({ current: 0, total: 100, text: 'Инициализация протокола отката...' });
     try {
@@ -460,7 +330,7 @@ export function useObjectives() {
     if (!window.api) return;
     const numValue = parseFloat(value);
     if (isNaN(numValue)) return;
-    
+
     try {
       await window.api.objectiveUpdateOutcomeValue({
         outcomeId,
@@ -478,7 +348,7 @@ export function useObjectives() {
       const totalCount = selectedObj.value.outcomes?.length || 1;
       const progressTotal = selectedObj.value.outcomes?.reduce((acc: number, o: any) => acc + o.progress, 0) || 0;
       const progressRatio = progressTotal / totalCount;
-      
+
       const activeThreat = selectedObj.value.risks
         ?.filter((r: any) => r.is_active)
         ?.reduce((acc: number, r: any) => acc + (r.likelihood * r.impact), 0) || 0;
@@ -488,56 +358,17 @@ export function useObjectives() {
   };
 
   return {
-    uiStore,
-    settingsStore,
-    safeSlice,
-    activeSection,
-    objectives,
-    decisions,
-    graph,
-    predictionNodes,
-    coherenceHistory,
-    currentRouteMap,
-    excludedNodes,
-    selectedObjId,
-    isRollingBack,
-    showRollbackDialog,
-    rollbackResult,
-    containerRef: routeLayout.containerRef,
-    draggingNodeId: routeLayout.draggingNodeId,
-    hasDraftObjective,
-    startDrag,
-    onDragMove,
-    stopDrag,
-    getNodeCoords,
-    entropyState,
-    entropyColorClass,
-    stabilityBadgeClass,
-    toggleAutoApprove,
-    showCreateForm,
-    onObjectiveCreated,
-    selectedObj,
-    completedCount,
-    avgProgress,
-    systemHealthIndex,
-    filterDecisionsForSelected,
-    graphNodesScaled,
-    graphLinksScaled,
-    loadData,
-    toggleNodeExclusion,
-    approveRoute,
-    modifyRoute,
-    declineRoute,
-    openRollbackDialog,
-    closeRollbackDialog,
-    confirmRollback,
-    selectObjective,
-    decomposeObjective,
-    approveDraft,
-    pendingDraftsByObjectiveId,
-    isDecomposing,
-    isApprovingDraft,
-    updateOutcomeValue,
-    toggleRiskActive
+    uiStore, settingsStore, safeSlice, activeSection, objectives, decisions,
+    graph, predictionNodes, coherenceHistory, currentRouteMap, excludedNodes,
+    selectedObjId, isRollingBack, showRollbackDialog, rollbackResult,
+    containerRef, draggingNodeId, hasDraftObjective, startDrag, onDragMove,
+    stopDrag, getNodeCoords, entropyState, entropyColorClass, stabilityBadgeClass,
+    toggleAutoApprove, showCreateForm, onObjectiveCreated, selectedObj,
+    completedCount, avgProgress, systemHealthIndex, filterDecisionsForSelected,
+    graphNodesScaled, graphLinksScaled, loadData, toggleNodeExclusion,
+    approveRoute, modifyRoute, declineRoute, openRollbackDialog,
+    closeRollbackDialog, confirmRollback, selectObjective, decomposeObjective,
+    approveDraft, pendingDraftsByObjectiveId, isDecomposing, isApprovingDraft,
+    updateOutcomeValue, toggleRiskActive
   };
 }

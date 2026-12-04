@@ -9,7 +9,7 @@ export interface WidgetPositionData {
   version?: number;
 }
 
-export interface WidgetDefaultPosition {
+export interface WidgetDefaultPos {
   x: number;
   y: number;
   isRight?: boolean;
@@ -25,62 +25,71 @@ export interface WidgetRegistryRect {
   isBottom?: boolean;
 }
 
-export interface ViewportDimensions {
-  width: number;
-  height: number;
+export interface ViewportSize {
+  screenW: number;
+  screenH: number;
 }
 
-export interface WidgetCoordinates {
-  x: number;
-  y: number;
-}
-
-export interface WidgetAnchorResolution {
+export interface AbsolutePositionParams {
   anchor: WidgetAnchor;
   offsetX: number;
   offsetY: number;
+  width: number;
+  height: number;
+  viewport?: Partial<ViewportSize>;
 }
 
-export interface WidgetSnappingResult {
-  x: number;
-  y: number;
-  snapped: boolean;
+export interface AnchorFromAbsoluteParams {
+  absX: number;
+  absY: number;
+  width: number;
+  height: number;
+  viewport?: Partial<ViewportSize>;
 }
 
-export interface WidgetCollisionOptions {
+export interface ClampPositionParams {
+  currentX: number;
+  currentY: number;
+  width: number;
+  height: number;
+  topSafeMargin: number;
+  viewport?: Partial<ViewportSize>;
+}
+
+export interface CollisionResolutionParams {
   targetX: number;
   targetY: number;
   width: number;
   height: number;
   storageKey: string;
+  registry: ReadonlyMap<string, WidgetRegistryRect>;
   isBottom?: boolean;
   topSafeMargin: number;
-  viewport: ViewportDimensions;
-  registry: ReadonlyMap<string, WidgetRegistryRect>;
+  viewport?: Partial<ViewportSize>;
 }
 
-export interface WidgetSnappingOptions {
+export interface SnappingParams {
   rawX: number;
   rawY: number;
   width: number;
   height: number;
   storageKey: string;
-  topSafeMargin: number;
-  viewport: ViewportDimensions;
   registry: ReadonlyMap<string, WidgetRegistryRect>;
+  topSafeMargin: number;
+  viewport?: Partial<ViewportSize>;
 }
 
-export interface DefaultWidgetPositionOptions {
-  defaultPos: WidgetDefaultPosition;
+export interface DefaultPositionParams {
+  defaultPos: WidgetDefaultPos;
   width: number;
   height: number;
   storageKey: string;
-  topSafeMargin: number;
-  viewport: ViewportDimensions;
   registry: ReadonlyMap<string, WidgetRegistryRect>;
+  topSafeMargin: number;
+  viewport?: Partial<ViewportSize>;
 }
 
-export interface WidgetPositionStyleOptions {
+export interface PositionStyleParams {
   layoutMode: string;
   x: number;
   y: number;
@@ -110,15 +119,15 @@ export interface FloatingWidgetPositionStyle {
 
 export type WidgetPositionStyle = DockWidgetPositionStyle | FloatingWidgetPositionStyle;
 
-export function resolveViewportDimensions(innerWidth?: number, innerHeight?: number): ViewportDimensions {
+export function resolveViewportDimensions(viewport?: Partial<ViewportSize>): ViewportSize {
   return {
-    width: typeof innerWidth === 'number' ? innerWidth : 1920,
-    height: typeof innerHeight === 'number' ? innerHeight : 1080
+    screenW: typeof viewport?.screenW === 'number' ? viewport.screenW : 1920,
+    screenH: typeof viewport?.screenH === 'number' ? viewport.screenH : 1080
   };
 }
 
 export function resolveInitialWidgetAnchor(
-  defaultPos: Pick<WidgetDefaultPosition, 'isRight' | 'isBottom'>
+  defaultPos: Pick<WidgetDefaultPos, 'isRight' | 'isBottom'>
 ): WidgetAnchor {
   return defaultPos.isRight
     ? defaultPos.isBottom ? 'br' : 'tr'
@@ -130,15 +139,11 @@ export function computeTopSafeMargin(tabBarPosition?: string): number {
 }
 
 export function computeAbsoluteWidgetPosition(
-  anchor: WidgetAnchor,
-  offsetX: number,
-  offsetY: number,
-  width: number,
-  height: number,
-  viewport: ViewportDimensions = resolveViewportDimensions()
-): WidgetCoordinates {
-  const screenW = viewport.width;
-  const screenH = viewport.height;
+  params: AbsolutePositionParams
+): { x: number; y: number } {
+  const { anchor, offsetX, offsetY, width, height } = params;
+  const { screenW, screenH } = resolveViewportDimensions(params.viewport);
+
   switch (anchor) {
     case 'tl':
       return { x: offsetX, y: offsetY };
@@ -152,14 +157,11 @@ export function computeAbsoluteWidgetPosition(
 }
 
 export function computeAnchorFromAbsolutePosition(
-  absX: number,
-  absY: number,
-  width: number,
-  height: number,
-  viewport: ViewportDimensions = resolveViewportDimensions()
-): WidgetAnchorResolution {
-  const screenW = viewport.width;
-  const screenH = viewport.height;
+  params: AnchorFromAbsoluteParams
+): { anchor: WidgetAnchor; offsetX: number; offsetY: number } {
+  const { absX, absY, width, height } = params;
+  const { screenW, screenH } = resolveViewportDimensions(params.viewport);
+
   const isRight = absX + width / 2 > screenW / 2;
   const isBottom = absY + height / 2 > screenH / 2;
 
@@ -184,23 +186,31 @@ export function computeAnchorFromAbsolutePosition(
   return { anchor, offsetX, offsetY };
 }
 
-export function clampWidgetPosition(
-  currentX: number,
-  currentY: number,
-  width: number,
-  height: number,
-  topSafeMargin: number,
-  viewport: ViewportDimensions = resolveViewportDimensions()
-): WidgetCoordinates {
+export function clampWidgetPosition(params: ClampPositionParams): { x: number; y: number } {
+  const { currentX, currentY, width, height, topSafeMargin } = params;
+  const { screenW, screenH } = resolveViewportDimensions(params.viewport);
   const minY = topSafeMargin;
-  const maxY = Math.max(minY, viewport.height - height - 8);
-  const clampedX = Math.max(8, Math.min(currentX, Math.max(8, viewport.width - width - 8)));
+  const maxY = Math.max(minY, screenH - height - 8);
+  const clampedX = Math.max(8, Math.min(currentX, Math.max(8, screenW - width - 8)));
   const clampedY = Math.max(minY, Math.min(currentY, maxY));
   return { x: clampedX, y: clampedY };
 }
 
-export function resolveWidgetCollision(options: WidgetCollisionOptions): WidgetCoordinates {
-  const { targetX, targetY, width, height, storageKey, isBottom, topSafeMargin, viewport, registry } = options;
+export function resolveWidgetCollision(
+  params: CollisionResolutionParams
+): { x: number; y: number } {
+  const {
+    targetX,
+    targetY,
+    width,
+    height,
+    storageKey,
+    registry,
+    isBottom,
+    topSafeMargin,
+    viewport
+  } = params;
+
   let finalX = targetX;
   let finalY = targetY;
   let hasOverlap = true;
@@ -221,13 +231,21 @@ export function resolveWidgetCollision(options: WidgetCollisionOptions): WidgetC
     maxTries--;
   }
 
-  return clampWidgetPosition(finalX, finalY, width, height, topSafeMargin, viewport);
+  return clampWidgetPosition({
+    currentX: finalX,
+    currentY: finalY,
+    width,
+    height,
+    topSafeMargin,
+    viewport
+  });
 }
 
-export function applyWidgetSnapping(options: WidgetSnappingOptions): WidgetSnappingResult {
-  const { rawX, rawY, width, height, storageKey, topSafeMargin, viewport, registry } = options;
-  const screenW = viewport.width;
-  const screenH = viewport.height;
+export function applyWidgetSnapping(
+  params: SnappingParams
+): { x: number; y: number; snapped: boolean } {
+  const { rawX, rawY, width, height, storageKey, registry, topSafeMargin } = params;
+  const { screenW, screenH } = resolveViewportDimensions(params.viewport);
   const minY = topSafeMargin;
   const maxY = Math.max(minY, screenH - height - 8);
 
@@ -276,11 +294,15 @@ export function applyWidgetSnapping(options: WidgetSnappingOptions): WidgetSnapp
   return { x: snX, y: snY, snapped: snappedAny };
 }
 
-export function calculateDefaultWidgetPosition(options: DefaultWidgetPositionOptions): WidgetSnappingResult {
-  const { defaultPos, width, height, storageKey, topSafeMargin, viewport, registry } = options;
-  const targetX = defaultPos.isRight ? viewport.width - defaultPos.x - width : defaultPos.x;
+export function calculateDefaultWidgetPosition(
+  params: DefaultPositionParams
+): { x: number; y: number; snapped: boolean } {
+  const { defaultPos, width, height, storageKey, registry, topSafeMargin } = params;
+  const viewport = resolveViewportDimensions(params.viewport);
+
+  const targetX = defaultPos.isRight ? viewport.screenW - defaultPos.x - width : defaultPos.x;
   const targetY = defaultPos.isBottom
-    ? viewport.height - defaultPos.y - height
+    ? viewport.screenH - defaultPos.y - height
     : Math.max(topSafeMargin, defaultPos.y);
 
   const resolved = resolveWidgetCollision({
@@ -289,10 +311,10 @@ export function calculateDefaultWidgetPosition(options: DefaultWidgetPositionOpt
     width,
     height,
     storageKey,
+    registry,
     isBottom: defaultPos.isBottom,
     topSafeMargin,
-    viewport,
-    registry
+    viewport
   });
 
   return applyWidgetSnapping({
@@ -301,9 +323,9 @@ export function calculateDefaultWidgetPosition(options: DefaultWidgetPositionOpt
     width,
     height,
     storageKey,
+    registry,
     topSafeMargin,
-    viewport,
-    registry
+    viewport
   });
 }
 
@@ -320,26 +342,26 @@ export function getLegacyWidgetStorageKeys(storageKey: string): string[] {
   ];
 }
 
-export function buildWidgetPositionStyle(options: WidgetPositionStyleOptions): WidgetPositionStyle {
-  if (options.layoutMode === 'dock') {
+export function buildWidgetPositionStyle(params: PositionStyleParams): WidgetPositionStyle {
+  if (params.layoutMode === 'dock') {
     return {
       position: 'relative',
       width: '100%',
-      zIndex: options.customZIndex ?? 25,
+      zIndex: params.customZIndex ?? 25,
       userSelect: 'none',
       pointerEvents: 'auto'
     };
   }
 
-  const baseZ = options.customZIndex !== undefined ? options.customZIndex : 25;
+  const baseZ = params.customZIndex !== undefined ? params.customZIndex : 25;
   return {
     position: 'fixed',
     left: 0,
     top: 0,
-    transform: `translate(${options.x}px, ${options.y}px)`,
-    willChange: options.isDragging ? 'transform' : 'auto',
-    cursor: options.widgetsLocked ? 'default' : options.isDragging ? 'grabbing' : 'grab',
+    transform: `translate(${params.x}px, ${params.y}px)`,
+    willChange: params.isDragging ? 'transform' : 'auto',
+    cursor: params.widgetsLocked ? 'default' : params.isDragging ? 'grabbing' : 'grab',
     userSelect: 'none',
-    zIndex: options.isDragging ? 60 : baseZ
+    zIndex: params.isDragging ? 60 : baseZ
   };
 }

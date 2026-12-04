@@ -38,21 +38,15 @@ const IGNORE_FILES = new Set([
   'src/renderer/components/reactor/reactorTextures.ts',
   'src/renderer/components/reactor/useReactor3D.ts',
   'src/renderer/features/chat/components/SessionSidebar.vue',
-  'src/renderer/features/objectives/composables/useObjectives.ts',
   'src/renderer/features/settings/components/sections/ModelManagerSection.vue',
-  'src/renderer/features/settings/components/sections/TTSSection.vue',
   'src/renderer/features/settings/stores/settings.store.ts',
   'src/renderer/features/tasks/stores/tasks.store.ts',
-  'src/renderer/features/transcription/components/TranscriptionView.vue',
-  'src/renderer/features/transcription/composables/useTranscription.ts',
   'src/renderer/layouts/components/MusicCapsuleWidget.vue',
-  'src/renderer/layouts/composables/useCommandCenter.ts',
   'src/renderer/composables/useVoice.ts',
   'src/main/services/built-in-llm.service.ts',
   'src/renderer/features/commands/composables/useMacroEditor.ts',
   'src/renderer/components/reactor/modules/reactor-state-driver.ts',
   'src/main/services/objective/ObjectiveEngine.ts',
-  'src/main/services/stt.service.ts',
 ]);
 
 for (const file of allFiles) {
