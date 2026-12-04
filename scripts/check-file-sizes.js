@@ -37,7 +37,6 @@ const IGNORE_FILES = new Set([
   'src/renderer/App.vue',
   'src/renderer/components/reactor/reactorTextures.ts',
   'src/renderer/components/reactor/useReactor3D.ts',
-  'src/renderer/composables/useDraggableWidget.ts',
   'src/renderer/features/chat/components/SessionSidebar.vue',
   'src/renderer/features/objectives/composables/useObjectives.ts',
   'src/renderer/features/settings/components/sections/ModelManagerSection.vue',
