@@ -151,7 +151,7 @@ const isVisible = computed(() => {
             </div>
             <div class="flex justify-end">
               <button 
-                @click="downloadStore.finishDownload()"
+                @click="downloadStore.clearDisplayedError()"
                 class="px-3 py-1 text-xs uppercase tracking-wider bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] border border-[var(--status-err)] text-[var(--arc-text-primary)] rounded-full transition-colors cursor-pointer"
               >
                 Сбросить

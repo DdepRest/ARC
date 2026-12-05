@@ -296,9 +296,27 @@ describe('useModelManagerConfig', () => {
       downloadStore.progressPercent = '55.0';
       expect(config.modelsHeaderStatus.value).toEqual({ label: 'ЗАГРУЗКА 55.0%', tone: 'warn' });
 
-      // Paused for voice during active download
+      // Paused for voice during active download when LLM owns the telemetry slot
       downloadStore.isPausedForVoice = true;
       expect(config.modelsHeaderStatus.value).toEqual({ label: 'ПАУЗА (ГОЛОС)', tone: 'warn' });
+
+      // When a background STT download is displayed while LLM owns the paused telemetry slot,
+      // modelsHeaderStatus must reflect the STT download progress rather than LLM's pause state
+      sttDownloadState.value = {
+        'zipformer-ru': { downloading: true, percent: 33 }
+      };
+      expect(config.isActiveDownloadTelemetryOwned.value).toBe(false);
+      expect(config.modelsHeaderStatus.value).toEqual({ label: 'ЗАГРУЗКА 33%', tone: 'warn' });
+    });
+
+    it('prioritizes cancellable verification (gigaam-ctc) when multiple models are in verifyingIds', () => {
+      const config = createConfig();
+
+      verifyingIds.value = new Set(['zipformer-ru', 'gigaam-ctc']);
+      expect(config.activeSttVerification.value).toEqual({
+        id: 'gigaam-ctc',
+        isCancellable: true
+      });
     });
   });
 

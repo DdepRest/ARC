@@ -96,17 +96,17 @@
       <div
         v-if="hasAnyActiveDownload || activeSttVerification"
         class="p-4 rounded-[16px] bg-[var(--arc-block)] border flex flex-col gap-2.5"
-        :class="!hasAnyActiveDownload || downloadStore.isPausedForVoice ? 'border-[var(--status-warn)]/40' : 'border-[var(--status-ok)]/35'"
+        :class="!hasAnyActiveDownload || (isActiveDownloadTelemetryOwned && downloadStore.isPausedForVoice) ? 'border-[var(--status-warn)]/40' : 'border-[var(--status-ok)]/35'"
         :style="{
           background: 'linear-gradient(180deg, #121212 0%, #0D0D0D 100%)',
           boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)'
         }"
       >
         <div class="flex items-center justify-between gap-2 text-xs font-mono tabular-nums">
-          <span :class="!hasAnyActiveDownload || downloadStore.isPausedForVoice ? 'text-[var(--status-warn)]' : 'text-[var(--status-ok)]'" class="flex items-center gap-2 min-w-0">
-            <Loader2 class="w-4 h-4 shrink-0" :class="hasAnyActiveDownload && downloadStore.isPausedForVoice ? 'text-[var(--status-warn)]' : 'animate-spin'" />
+          <span :class="!hasAnyActiveDownload || (isActiveDownloadTelemetryOwned && downloadStore.isPausedForVoice) ? 'text-[var(--status-warn)]' : 'text-[var(--status-ok)]'" class="flex items-center gap-2 min-w-0">
+            <Loader2 class="w-4 h-4 shrink-0" :class="hasAnyActiveDownload && isActiveDownloadTelemetryOwned && downloadStore.isPausedForVoice ? 'text-[var(--status-warn)]' : 'animate-spin'" />
             <span v-if="!hasAnyActiveDownload && activeSttVerification" class="font-semibold text-[var(--arc-text-primary)] truncate">Проверка SHA-256: {{ activeDownloadLabel }}</span>
-            <span v-else-if="downloadStore.isPausedForVoice" class="font-bold text-[var(--status-warn)] truncate">Загрузка приостановлена: активен голосовой ввод</span>
+            <span v-else-if="isActiveDownloadTelemetryOwned && downloadStore.isPausedForVoice" class="font-bold text-[var(--status-warn)] truncate">Загрузка приостановлена: активен голосовой ввод</span>
             <span v-else class="font-semibold text-[var(--arc-text-primary)] truncate">Загрузка файла: {{ activeDownloadLabel }}</span>
           </span>
           <div class="flex items-center gap-2.5 shrink-0">
@@ -134,7 +134,7 @@
         <div v-if="hasAnyActiveDownload" class="w-full h-2 bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-full overflow-hidden">
           <div
             class="h-full transition duration-300 rounded-full"
-            :class="downloadStore.isPausedForVoice ? 'bg-[var(--status-warn)]' : 'bg-[var(--status-ok)]'"
+            :class="isActiveDownloadTelemetryOwned && downloadStore.isPausedForVoice ? 'bg-[var(--status-warn)]' : 'bg-[var(--status-ok)]'"
             :style="{ width: activeDownloadPercent + '%' }"
           ></div>
         </div>

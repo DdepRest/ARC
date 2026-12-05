@@ -349,4 +349,52 @@ describe('modelDownload.store STT cancellation semantics', () => {
     expect(store.taskType).toBe('download');
     expect(store.currentFilename).toBe('llama-3-8b-instruct-q4_k_m.gguf');
   });
+
+  it('rejects a second startLlmDownload while an LLM operation is already active without modifying active LLM state', () => {
+    const store = useModelDownloadStore();
+
+    const startedFirst = store.startLlmDownload('llama-3-8b-instruct-q4_k_m.gguf', 1000);
+    expect(startedFirst).toBe(true);
+    const firstToken = store.llmOperationToken;
+    expect(firstToken).toBeGreaterThan(0);
+
+    store.updateProgress(350, 1000, 'llama-3-8b-instruct-q4_k_m.gguf');
+
+    // Attempt to start a second LLM download while the first is still active
+    const startedSecond = store.startLlmDownload('qwen1.5-0.5b-chat-q4_k_m.gguf', 500);
+    expect(startedSecond).toBe(false);
+
+    // First operation's state, progress, and operation token must remain completely intact
+    expect(store.isLlmDownloading).toBe(true);
+    expect(store.llmDownloadFilename).toBe('llama-3-8b-instruct-q4_k_m.gguf');
+    expect(store.llmBytesDone).toBe(350);
+    expect(store.llmTotalBytes).toBe(1000);
+    expect(store.llmOperationToken).toBe(firstToken);
+    expect(store.currentFilename).toBe('llama-3-8b-instruct-q4_k_m.gguf');
+    expect(store.bytesDone).toBe(350);
+    expect(store.totalBytes).toBe(1000);
+  });
+
+  it('allows startLlmDownload while STT or Loading owns the shared slot, and clearDisplayedError clears only errorText without resetting active operations', () => {
+    const store = useModelDownloadStore();
+
+    // Loading owns the shared slot and an error notification is displayed
+    store.updateLoadingStatus({ modelName: 'Qwen2.5', status: 'loading' });
+    store.errorText = 'Temporary warning';
+
+    // Starting an LLM download while Loading owns the slot succeeds
+    const started = store.startLlmDownload('qwen1.5-0.5b-chat-q4_k_m.gguf', 2000);
+    expect(started).toBe(true);
+    expect(store.isLlmDownloading).toBe(true);
+    expect(store.taskType).toBe('loading');
+
+    // clearDisplayedError clears only errorText and preserves LLM + Loading + slot ownership
+    store.clearDisplayedError();
+    expect(store.errorText).toBe('');
+    expect(store.isLlmDownloading).toBe(true);
+    expect(store.llmDownloadFilename).toBe('qwen1.5-0.5b-chat-q4_k_m.gguf');
+    expect(store.loadingState).toBe('loading');
+    expect(store.loadingModelName).toBe('Qwen2.5');
+    expect(store.taskType).toBe('loading');
+  });
 });

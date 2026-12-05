@@ -665,5 +665,94 @@ describe('useModelHubSession lifecycle and orchestration regression suite', () =
       expect(hub.downloadState.value['gigaam-ctc']?.downloaded).toBe(true);
       expect(hub.quantStateMap.value['gigaam-ctc']?.setupState).not.toBe('cancelled');
     });
+
+    it('rejects starting a second LLM download while one is active and prevents delayed completion of an earlier LLM operation from finishing a newer one', async () => {
+      const firstId = 'qwen1.5-0.5b-chat-q4_k_m.gguf';
+      const secondId = 'llama-3-8b-instruct-q4_k_m.gguf';
+      const hub = useModelHubSession();
+
+      let resolveFirstLlm!: (val: any) => void;
+      mockApi.downloadBuiltinModel.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveFirstLlm = resolve; })
+      );
+
+      const firstPromise = hub.downloadQuant('llm-gguf', firstId);
+      expect(mockApi.downloadBuiltinModel).toHaveBeenCalledTimes(1);
+      expect(mockApi.downloadBuiltinModel).toHaveBeenLastCalledWith(firstId);
+      expect(hub.downloadStore.llmDownloadFilename).toBe(firstId);
+
+      // Attempting to start a second LLM download while firstId is active must be rejected before IPC
+      await hub.downloadQuant('llm-gguf', secondId);
+      expect(mockApi.downloadBuiltinModel).toHaveBeenCalledTimes(1);
+      expect(hub.downloadStore.llmDownloadFilename).toBe(firstId);
+
+      // Cancel firstId via global cancel, then start a new download of the SAME model (firstId)
+      await hub.cancelActiveDownload();
+      expect(hub.downloadStore.isLlmDownloading).toBe(false);
+
+      let resolveRestartedLlm!: (val: any) => void;
+      mockApi.downloadBuiltinModel.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveRestartedLlm = resolve; })
+      );
+      const restartedPromise = hub.downloadQuant('llm-gguf', firstId);
+      const newOpToken = hub.downloadStore.llmOperationToken;
+      expect(hub.downloadStore.isLlmDownloading).toBe(true);
+
+      // Delayed resolution from the old operation arrives -> must NOT finish or corrupt the new operation
+      resolveFirstLlm({ success: false, error: 'Stale error from old operation' });
+      await firstPromise;
+
+      expect(hub.downloadStore.isLlmDownloading).toBe(true);
+      expect(hub.downloadStore.llmOperationToken).toBe(newOpToken);
+      expect(hub.quantStateMap.value[firstId]?.setupState).toBe('downloading');
+
+      resolveRestartedLlm({ success: true });
+      await restartedPromise;
+      expect(hub.downloadState.value[firstId]?.downloaded).toBe(true);
+    });
+
+    it('captures global cancellation targets before the first await, keeps LLM and STT cancellation independent, and blocks new STT downloads while global STT cancel is in flight', async () => {
+      const llmId = 'qwen1.5-0.5b-chat-q4_k_m.gguf';
+      const hub = useModelHubSession();
+      hub.ensureGlobalListeners();
+
+      // LLM active + zipformer-ru active
+      hub.downloadStore.startLlmDownload(llmId, 1000);
+      sttProgressCb!({ modelId: 'zipformer-ru', status: 'downloading', percent: 40 });
+
+      // While cancelBuiltinModelDownload is awaiting, gigaam starts downloading;
+      // pre-await capture must ensure gigaam (started after click) is NOT cancelled by the earlier global cancel
+      mockApi.cancelBuiltinModelDownload.mockImplementationOnce(async () => {
+        sttProgressCb!({ modelId: 'gigaam', status: 'downloading', percent: 10 });
+        return { success: true, cancelled: true };
+      });
+
+      let resolveSttCancel!: (val: any) => void;
+      mockApi.cancelSttDownload.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveSttCancel = resolve; })
+      );
+
+      const cancelPromise = hub.cancelActiveDownload();
+      await flushPromises();
+
+      // While global STT cancel is in flight, new Model Hub STT downloadQuant calls are blocked
+      await hub.downloadQuant('stt-file', 'Xenova/whisper-base');
+      expect(mockApi.downloadSttModel).not.toHaveBeenCalled();
+
+      resolveSttCancel({ success: true, cancelled: true });
+      await cancelPromise;
+
+      // Pre-captured zipformer-ru and LLM are cancelled, while gigaam (started after click) remains downloading
+      expect(hub.quantStateMap.value['zipformer-ru']?.setupState).toBe('cancelled');
+      expect(hub.quantStateMap.value[llmId]?.setupState).toBe('cancelled');
+      expect(hub.isQuantDownloading('gigaam-ctc')).toBe(true);
+
+      // Once global STT cancel finishes, new STT downloads are admitted again
+      await hub.downloadQuant('stt-file', 'Xenova/whisper-base');
+      expect(mockApi.downloadSttModel).toHaveBeenCalledWith({
+        modelId: 'Xenova/whisper-base',
+        provider: 'whisper'
+      });
+    });
   });
 });

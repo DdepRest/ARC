@@ -31,6 +31,7 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
   const llmTotalBytes = ref(0);
   const llmErrorText = ref('');
   const llmOperationToken = ref(0);
+  let llmOperationCounter = 0;
   let llmCompletionTimer: any = null;
 
   // Independent Loading operation state
@@ -263,76 +264,57 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
     }
   };
 
-  const startLlmDownload = (filename: string, initialTotalBytes = 0) => {
+  const startLlmDownload = (filename: string, initialTotalBytes = 0): boolean => {
     const trimmed = typeof filename === 'string' ? filename.trim() : '';
-    if (!trimmed) return;
+    if (!trimmed) return false;
+    if (isLlmDownloading.value || isSlotOwnedByLlm()) return false;
 
-    const previousFilename = llmDownloadFilename.value;
     if (llmCompletionTimer) {
       clearTimeout(llmCompletionTimer);
       llmCompletionTimer = null;
     }
 
-    llmOperationToken.value += 1;
+    llmOperationCounter += 1;
+    llmOperationToken.value = llmOperationCounter;
     isLlmDownloading.value = true;
     llmDownloadFilename.value = trimmed;
     llmBytesDone.value = 0;
     llmTotalBytes.value = initialTotalBytes > 0 ? initialTotalBytes : 0;
     llmErrorText.value = '';
 
-    // If the slot was owned by a previous LLM download, transition the slot to the explicitly started LLM download
-    if (isDownloading.value && taskType.value === 'download' && currentFilename.value === previousFilename) {
-      currentFilename.value = trimmed;
-      bytesDone.value = 0;
-      totalBytes.value = llmTotalBytes.value;
-      lastExplicitPercent.value = 0;
-      lastTime.value = Date.now();
-      lastBytes.value = 0;
-      downloadSpeedBps.value = 0;
-      speedSampleCount.value = 0;
-      errorText.value = '';
-      completedMessage.value = '';
-      statusText.value = `Downloading ${trimmed}...`;
-      return;
-    }
-
-    updateProgress(0, llmTotalBytes.value, trimmed);
+    updateProgress(0, llmTotalBytes.value, trimmed, undefined, llmOperationToken.value);
+    return true;
   };
 
   const finishLlmDownload = (
     filename?: string,
     preserveMessage = false,
-    customCompletedMessage?: string
+    customCompletedMessage?: string,
+    expectedToken?: number
   ): boolean => {
+    if (expectedToken !== undefined && llmOperationToken.value !== expectedToken) return false;
     const target = typeof filename === 'string' && filename.trim() ? filename.trim() : undefined;
     const matchesIndependent =
       isLlmDownloading.value && (target === undefined || llmDownloadFilename.value === target);
     const matchesSlot = isSlotOwnedByLlm(target);
-
-    if (!matchesIndependent && !matchesSlot) {
-      return false;
-    }
+    if (!matchesIndependent && !matchesSlot) return false;
 
     if (llmCompletionTimer) {
       clearTimeout(llmCompletionTimer);
       llmCompletionTimer = null;
     }
 
-    llmOperationToken.value += 1;
+    llmOperationToken.value = 0;
     if (matchesIndependent) {
       isLlmDownloading.value = false;
       llmDownloadFilename.value = '';
       llmBytesDone.value = 0;
       llmTotalBytes.value = 0;
-      if (!preserveMessage) {
-        llmErrorText.value = '';
-      }
+      if (!preserveMessage) llmErrorText.value = '';
     }
 
     if (matchesSlot) {
-      if (customCompletedMessage) {
-        completedMessage.value = customCompletedMessage;
-      }
+      if (customCompletedMessage) completedMessage.value = customCompletedMessage;
       resetSlotTelemetry();
       taskType.value = null;
       if (!preserveMessage) {
@@ -347,9 +329,7 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
 
   const finishSttDownload = (modelId: string, preserveMessage = false): boolean => {
     const targetId = normalizeValidSttQuantId(modelId);
-    if (targetId === null || !isSlotOwnedByStt(targetId)) {
-      return false;
-    }
+    if (targetId === null || !isSlotOwnedByStt(targetId)) return false;
     resetSlotTelemetry();
     taskType.value = null;
     if (!preserveMessage) {
@@ -360,24 +340,25 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
     return true;
   };
 
-  const updateProgress = (done: number, total: number, filename: string, error?: string) => {
+  const updateProgress = (
+    done: number,
+    total: number,
+    filename: string,
+    error?: string,
+    expectedToken?: number
+  ) => {
     const cleanFilename = typeof filename === 'string' ? filename.trim() : '';
     if (!cleanFilename) return;
-
-    // Guard against foreign/stale LLM progress events for a different filename when an LLM operation is already active
-    if (isLlmDownloading.value && llmDownloadFilename.value && llmDownloadFilename.value !== cleanFilename) {
-      return;
-    }
-    if (!isLlmDownloading.value && isSlotOwnedByLlm() && currentFilename.value !== cleanFilename) {
-      return;
-    }
+    if (expectedToken !== undefined && llmOperationToken.value !== expectedToken) return;
+    if (isLlmDownloading.value && llmDownloadFilename.value && llmDownloadFilename.value !== cleanFilename) return;
+    if (!isLlmDownloading.value && isSlotOwnedByLlm() && currentFilename.value !== cleanFilename) return;
 
     if (error) {
       if (llmCompletionTimer) {
         clearTimeout(llmCompletionTimer);
         llmCompletionTimer = null;
       }
-      llmOperationToken.value += 1;
+      llmOperationToken.value = 0;
       isLlmDownloading.value = false;
       llmDownloadFilename.value = '';
       llmBytesDone.value = 0;
@@ -399,14 +380,11 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
 
     const safeDone = Number.isFinite(done) && done >= 0 ? done : 0;
     const safeTotal =
-      Number.isFinite(total) && total > 0
-        ? total
-        : llmTotalBytes.value > 0
-          ? llmTotalBytes.value
-          : 0;
+      Number.isFinite(total) && total > 0 ? total : llmTotalBytes.value > 0 ? llmTotalBytes.value : 0;
 
     if (!isLlmDownloading.value) {
-      llmOperationToken.value += 1;
+      llmOperationCounter += 1;
+      llmOperationToken.value = llmOperationCounter;
       isLlmDownloading.value = true;
       llmDownloadFilename.value = cleanFilename;
       llmErrorText.value = '';
@@ -452,7 +430,8 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
         finishLlmDownload(
           cleanFilename,
           true,
-          `Модель ${cleanFilename || 'нейросети'} успешно скачана`
+          `Модель ${cleanFilename || 'нейросети'} успешно скачана`,
+          tokenAtSchedule
         );
       }, 1000);
     }
@@ -627,13 +606,17 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
   const expand = () => { isCollapsed.value = false; userDismissed.value = false; };
   const collapse = () => { isCollapsed.value = true; };
 
-  const cancelLlmDownload = async (expectedFilename?: string): Promise<boolean> => {
+  const cancelLlmDownload = async (
+    expectedFilename?: string,
+    expectedToken?: number
+  ): Promise<boolean> => {
     const hasIndependentLlm = isLlmDownloading.value && Boolean(llmDownloadFilename.value);
     const hasSlotLlm = isSlotOwnedByLlm();
     if (!hasIndependentLlm && !hasSlotLlm) return false;
 
     const activeFilename = hasIndependentLlm ? llmDownloadFilename.value : currentFilename.value;
     if (expectedFilename !== undefined && expectedFilename.trim() !== activeFilename) return false;
+    if (expectedToken !== undefined && llmOperationToken.value !== expectedToken) return false;
 
     const api = (typeof window !== 'undefined' ? window.api : undefined) as any;
     if (typeof api?.cancelBuiltinModelDownload !== 'function') return false;
@@ -647,12 +630,15 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
       return false;
     }
 
+    if (expectedToken !== undefined && llmOperationToken.value !== expectedToken) return false;
     const stillMatchesIndependent =
-      isLlmDownloading.value && llmDownloadFilename.value === activeFilename && llmOperationToken.value === tokenBefore;
-    const stillMatchesSlot = isSlotOwnedByLlm(activeFilename);
+      isLlmDownloading.value &&
+      llmDownloadFilename.value === activeFilename &&
+      llmOperationToken.value === tokenBefore;
+    const stillMatchesSlot = isSlotOwnedByLlm(activeFilename) && llmOperationToken.value === tokenBefore;
     if (!stillMatchesIndependent && !stillMatchesSlot) return false;
 
-    return finishLlmDownload(activeFilename, false);
+    return finishLlmDownload(activeFilename, false, undefined, tokenBefore);
   };
 
   const cancelDownload = async (modelId?: string): Promise<boolean> => {
@@ -678,7 +664,7 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
 
     if (taskType.value === 'download') {
       if (!currentFilename.value || !currentFilename.value.trim()) return false;
-      return cancelLlmDownload(currentFilename.value);
+      return cancelLlmDownload(currentFilename.value, llmOperationToken.value);
     }
 
     if (taskType.value === 'stt-download') {
@@ -699,12 +685,19 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
     return false;
   };
 
+  const clearDisplayedError = () => {
+    errorText.value = '';
+    if (!isDownloading.value && taskType.value === null && statusText.value.startsWith('Error:')) {
+      statusText.value = '';
+    }
+  };
+
   const finishDownload = (preserveMessage = false) => {
     if (llmCompletionTimer) {
       clearTimeout(llmCompletionTimer);
       llmCompletionTimer = null;
     }
-    llmOperationToken.value += 1;
+    llmOperationToken.value = 0;
     isLlmDownloading.value = false;
     llmDownloadFilename.value = '';
     llmBytesDone.value = 0;
@@ -769,11 +762,11 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
     hfCooldownSeconds, isHfCooldown, resetHfCooldown, bytesDone, totalBytes, currentFilename,
     statusText, errorText, progressPercent, downloadSpeedFormatted, estimatedTimeFormatted,
     isPausedForVoice, isLlmDownloading, llmDownloadFilename, llmBytesDone, llmTotalBytes,
-    llmErrorText, llmProgressPercent, hasActiveLlmDownload, activeLlmDownloadFilename,
+    llmErrorText, llmOperationToken, llmProgressPercent, hasActiveLlmDownload, activeLlmDownloadFilename,
     isConsentOpen, consentModelName, consentSizeBytes, consentReason, consentTimeoutSeconds,
     showConsentDialog, approveConsent, rejectConsent, checkActiveDownload, setPausedForVoice,
     startLlmDownload, finishLlmDownload, finishSttDownload, cancelLlmDownload, updateProgress,
     updateLoadingStatus, updateSttProgress, toggleCollapse, expand, collapse, closeOverlay,
-    cancelDownload, finishDownload
+    clearDisplayedError, cancelDownload, finishDownload
   };
 });

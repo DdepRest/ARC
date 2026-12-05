@@ -139,7 +139,10 @@ export function useModelManagerConfig(
     const isLlmActive = Boolean(
       downloadStore.hasActiveLlmDownload ??
         downloadStore.isLlmDownloading ??
-        (downloadStore.isDownloading && downloadStore.taskType === 'download')
+        (downloadStore.isDownloading &&
+          (downloadStore.taskType === 'download' ||
+            downloadStore.taskType === null ||
+            downloadStore.taskType === undefined))
     );
     if (!isLlmActive) return null;
     const filename =
@@ -152,11 +155,12 @@ export function useModelManagerConfig(
   });
 
   const activeSttVerification = computed<ActiveSttVerification | null>(() => {
-    const firstId = verifyingIds.value.values().next().value;
-    if (!firstId) return null;
+    const ids = Array.from(verifyingIds.value);
+    if (ids.length === 0) return null;
+    const selectedId = ids.find((id) => isSttVerificationCancellable(id)) ?? ids[0];
     return {
-      id: firstId,
-      isCancellable: isSttVerificationCancellable(firstId)
+      id: selectedId,
+      isCancellable: isSttVerificationCancellable(selectedId)
     };
   });
 
@@ -175,8 +179,11 @@ export function useModelManagerConfig(
     if (activeLlmDownload.value) {
       return (
         downloadStore.isDownloading &&
-        downloadStore.taskType === 'download' &&
-        downloadStore.currentFilename === activeLlmDownload.value.filename
+        (downloadStore.taskType === 'download' ||
+          downloadStore.taskType === null ||
+          downloadStore.taskType === undefined) &&
+        (!downloadStore.currentFilename ||
+          downloadStore.currentFilename === activeLlmDownload.value.filename)
       );
     }
     return false;
@@ -199,7 +206,10 @@ export function useModelManagerConfig(
   const modelsHeaderStatus = computed<ModelsHeaderStatus>(() => {
     if (hasAnyActiveDownload.value) {
       return {
-        label: downloadStore.isPausedForVoice ? 'ПАУЗА (ГОЛОС)' : `ЗАГРУЗКА ${activeDownloadPercent.value}%`,
+        label:
+          isActiveDownloadTelemetryOwned.value && downloadStore.isPausedForVoice
+            ? 'ПАУЗА (ГОЛОС)'
+            : `ЗАГРУЗКА ${activeDownloadPercent.value}%`,
         tone: 'warn'
       };
     }
