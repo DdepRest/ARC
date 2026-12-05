@@ -142,7 +142,7 @@ export function useModelHubSession() {
         } else if (status === 'completed') {
           sttOpTokenMap.value[targetId] = 0; sttDownloadState.value[targetId] = { downloading: false, percent: 100, error: undefined };
           verifyingIds.value.delete(targetId); cancelledIds.value.delete(targetId); delete quantErrorMap.value[targetId];
-          if (CANONICAL_QUANT_IDS.has(targetId)) downloadState.value[targetId] = { downloaded: true };
+          downloadState.value[targetId] = { downloaded: true };
           checkAllStatuses();
         } else if (status === 'cancelled') {
           sttOpTokenMap.value[targetId] = 0; sttDownloadState.value[targetId] = { downloading: false, percent: 0, error: undefined };
@@ -278,6 +278,7 @@ export function useModelHubSession() {
       return;
     }
 
+    if (isGlobalSttCancelInFlight) return;
     const hasCapturedLlm = Boolean(downloadStore.hasActiveLlmDownload);
     const capturedLlmFilename = downloadStore.activeLlmDownloadFilename, capturedLlmToken = downloadStore.llmOperationToken;
     const capturedActiveSttIds = Object.keys(sttDownloadState.value).filter((k) => sttDownloadState.value[k]?.downloading);
@@ -290,32 +291,32 @@ export function useModelHubSession() {
     const capturedSttTokens: Record<string, number> = {};
     for (const id of capturedSttCandidates) capturedSttTokens[id] = sttOpTokenMap.value[id] ?? 0;
 
-    if (hasCapturedLlm) {
-      try {
-        const llmConfirmed = await downloadStore.cancelLlmDownload(capturedLlmFilename || undefined, capturedLlmToken);
-        if (llmConfirmed && capturedLlmFilename && !downloadState.value[capturedLlmFilename]?.downloaded && !quantErrorMap.value[capturedLlmFilename]) {
-          cancelledIds.value.add(capturedLlmFilename); syncQuantSnapshot(capturedLlmFilename, 'llm-gguf');
-        }
-      } catch (e) { console.warn('Global LLM cancellation failed:', e); }
-    }
-
-    if (capturedSttCandidates.size > 0) {
-      isGlobalSttCancelInFlight = true;
-      try {
-        const sttConfirmed = typeof api?.cancelSttDownload === 'function' ? isIpcCancelConfirmed(await api.cancelSttDownload(undefined)) : false;
-        if (sttConfirmed) {
-          if (
-            capturedPiniaSttId && downloadStore.isDownloading && downloadStore.taskType === 'stt-download' &&
-            normalizeValidSttQuantId(downloadStore.currentFilename) === capturedPiniaSttId &&
-            (sttOpTokenMap.value[capturedPiniaSttId] ?? 0) === capturedSttTokens[capturedPiniaSttId]
-          ) {
-            downloadStore.finishSttDownload(capturedPiniaSttId, false);
+    isGlobalSttCancelInFlight = true;
+    try {
+      if (hasCapturedLlm) {
+        try {
+          const llmConfirmed = await downloadStore.cancelLlmDownload(capturedLlmFilename || undefined, capturedLlmToken);
+          if (llmConfirmed && capturedLlmFilename && !downloadState.value[capturedLlmFilename]?.downloaded && !quantErrorMap.value[capturedLlmFilename]) {
+            cancelledIds.value.add(capturedLlmFilename); syncQuantSnapshot(capturedLlmFilename, 'llm-gguf');
           }
-          for (const id of capturedSttCandidates) applyConfirmedSttCancel(id, id === capturedPiniaSttId, capturedSttTokens[id]);
-        }
-      } catch (e) { console.warn('Global STT cancellation failed:', e); }
-      finally { isGlobalSttCancelInFlight = false; }
-    }
+        } catch (e) { console.warn('Global LLM cancellation failed:', e); }
+      }
+      if (capturedSttCandidates.size > 0) {
+        try {
+          const sttConfirmed = typeof api?.cancelSttDownload === 'function' ? isIpcCancelConfirmed(await api.cancelSttDownload(undefined)) : false;
+          if (sttConfirmed) {
+            if (
+              capturedPiniaSttId && downloadStore.isDownloading && downloadStore.taskType === 'stt-download' &&
+              normalizeValidSttQuantId(downloadStore.currentFilename) === capturedPiniaSttId &&
+              (sttOpTokenMap.value[capturedPiniaSttId] ?? 0) === capturedSttTokens[capturedPiniaSttId]
+            ) {
+              downloadStore.finishSttDownload(capturedPiniaSttId, false);
+            }
+            for (const id of capturedSttCandidates) applyConfirmedSttCancel(id, id === capturedPiniaSttId, capturedSttTokens[id]);
+          }
+        } catch (e) { console.warn('Global STT cancellation failed:', e); }
+      }
+    } finally { isGlobalSttCancelInFlight = false; }
   };
 
   const downloadQuant = async (type: ModelType, id: string) => {

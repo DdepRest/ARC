@@ -656,8 +656,10 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
         console.warn('Failed to cancel targeted STT download via IPC:', e);
         return false;
       }
-      if (!isSlotOwnedByStt(targetId)) return false;
-      return finishSttDownload(targetId, false);
+      if (isSlotOwnedByStt(targetId)) {
+        finishSttDownload(targetId, false);
+      }
+      return true;
     }
 
     if (!isDownloading.value) return false;
@@ -678,8 +680,10 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
         console.warn('Failed to cancel STT slot download via IPC:', e);
         return false;
       }
-      if (!isSlotOwnedByStt(ownerId)) return false;
-      return finishSttDownload(ownerId, false);
+      if (isSlotOwnedByStt(ownerId)) {
+        finishSttDownload(ownerId, false);
+      }
+      return true;
     }
 
     return false;
