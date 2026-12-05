@@ -1728,8 +1728,12 @@ export function useVoice() {
         });
       }
       
-      if (!audioContext || audioContext.state === 'closed') {
+      const getCurrentAudioContext = (): AudioContext | null => audioContext;
+      const currentAudioContext = getCurrentAudioContext();
+      if (!currentAudioContext || currentAudioContext.state === 'closed') {
         audioContext = new AudioContext({ sampleRate: SAMPLE_RATE });
+      } else {
+        audioContext = currentAudioContext;
       }
       if (audioContext.state === 'suspended') {
         try {

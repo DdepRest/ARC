@@ -76,7 +76,7 @@ export async function runUnifiedGpuDiagnostics(
 
   // Initialize all cleanup handles & transaction state BEFORE any fallible operation
   let releaseShowcasePauseToken: (() => void) | null = null;
-  let activeRawListenerCleanup: (() => void) | null = null;
+  const activeRawListenerCleanup: { current: (() => void) | null } = { current: null };
   let releaseValidationGate: (() => void) | null = null;
   let activeValidationSnapshot: Stage1ManualOverrideSnapshot | null = null;
   let capturePort: ReturnType<typeof getReactorValidationCapturePort> = null;
@@ -224,7 +224,7 @@ export async function runUnifiedGpuDiagnostics(
         presetPostPbrFrames, presetStabilizationMs, presetMeasurementMs,
         pbrTimeoutMs, pbrPollIntervalMs, frameTimeoutMs, signal,
         onProgress: (label, pct) => { currentStepLabel.value = label; progressPercent.value = pct; },
-        setActiveRawListenerCleanup: (fn) => { activeRawListenerCleanup = fn; },
+        setActiveRawListenerCleanup: (fn) => { activeRawListenerCleanup.current = fn; },
       });
       const p3Status = aggregateChildDiagnosticStatuses(presetBenchmarks.map((b) => b.status));
       const p3DoneCount = presetBenchmarks.filter((b) => b.status !== 'SKIPPED').length;
@@ -294,8 +294,8 @@ export async function runUnifiedGpuDiagnostics(
         const { restorationSteps, restorationErrors, restorationStatus, safetyOverrideReason } =
           executeTransactionalRestorationR1ToR8({
             snapshot, capturePort: capturePort ?? null, gpuBridge: gpuBridge ?? null, settingsStore, uiStore,
-            getActiveRawListenerCleanup: () => activeRawListenerCleanup,
-            clearActiveRawListenerCleanup: () => { activeRawListenerCleanup = null; },
+            getActiveRawListenerCleanup: () => activeRawListenerCleanup.current,
+            clearActiveRawListenerCleanup: () => { activeRawListenerCleanup.current = null; },
             getActiveValidationSnapshot: () => activeValidationSnapshot,
             clearActiveValidationSnapshot: () => { activeValidationSnapshot = null; },
             getReleaseShowcasePauseToken: () => releaseShowcasePauseToken,
@@ -346,7 +346,7 @@ export async function runUnifiedGpuDiagnostics(
       runReport = null;
       lastReport.value = null;
     } finally {
-      if (activeRawListenerCleanup) { const fn = activeRawListenerCleanup; activeRawListenerCleanup = null; try { fn(); } catch {} }
+      if (activeRawListenerCleanup.current) { const fn = activeRawListenerCleanup.current; activeRawListenerCleanup.current = null; try { fn(); } catch {} }
       if (activeValidationSnapshot && capturePort) { const snap = activeValidationSnapshot; activeValidationSnapshot = null; try { capturePort.exitValidationSession(snap); } catch {} }
       if (releaseValidationGate) { const fn = releaseValidationGate; releaseValidationGate = null; try { fn(); } catch {} }
       if (releaseShowcasePauseToken) { const fn = releaseShowcasePauseToken; releaseShowcasePauseToken = null; try { fn(); } catch {} }
