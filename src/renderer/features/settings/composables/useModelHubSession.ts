@@ -4,11 +4,15 @@ import { useModelDownloadStore } from '../../modelDownload/stores/modelDownload.
 import type { ResourceStateSnapshot } from '../../../../shared/utils/voice-model-state-machine';
 import {
   CANONICAL_QUANT_IDS, deriveHubQuantSnapshot, evaluateTtsRuntimeStatus, extractSttRuntimeSets,
-  fetchSystemMemorySpecs, findQuantTypeById, getQuantCompatibility, normalizeSttQuantId,
+  fetchSystemMemorySpecs, findQuantTypeById, getQuantCompatibility, isIpcCancelConfirmed,
+  isSttVerificationCancellable, normalizeSttQuantId, normalizeValidSttQuantId,
   type QuantCompatibility, type DiskCheckStatus, type TtsVerificationStatus, type QuantIntegrityInfo
 } from '../logic/model-hub-state.helper';
 
-export { getQuantCompatibility, normalizeSttQuantId, type QuantCompatibility, type DiskCheckStatus, type TtsVerificationStatus, type QuantIntegrityInfo };
+export {
+  getQuantCompatibility, isSttVerificationCancellable, normalizeSttQuantId, normalizeValidSttQuantId,
+  type QuantCompatibility, type DiskCheckStatus, type TtsVerificationStatus, type QuantIntegrityInfo
+};
 
 const systemRamGb = ref<number | null>(null);
 const systemVramGb = ref<number | null>(null);
@@ -49,24 +53,23 @@ export function useModelHubSession() {
 
   const isQuantDownloading = (id: string) => {
     const normalized = normalizeSttQuantId(id);
+    if (verifyingIds.value.has(normalized) || verifyingIds.value.has(id)) return false;
     if (sttDownloadState.value[normalized]?.downloading || sttDownloadState.value[id]?.downloading) return true;
-    return downloadStore.isDownloading && downloadStore.currentFilename === id;
+    return (
+      (downloadStore.isLlmDownloading && downloadStore.llmDownloadFilename === id) ||
+      (downloadStore.isDownloading && downloadStore.taskType === 'download' && downloadStore.currentFilename === id)
+    );
   };
 
   const syncQuantSnapshot = (id: string, type?: ModelType, opts?: { onDisk?: boolean; consentRequired?: boolean; checking?: boolean }) => {
     quantStateMap.value[id] = deriveHubQuantSnapshot({
-      id,
-      type: type || findQuantTypeById(id),
+      id, type: type || findQuantTypeById(id),
       downloaded: opts?.onDisk ?? Boolean(downloadState.value[id]?.downloaded),
-      downloading: isQuantDownloading(id),
-      verifying: verifyingIds.value.has(id),
+      downloading: isQuantDownloading(id), verifying: verifyingIds.value.has(id),
       verificationPending: Boolean(opts?.checking) || pendingVerificationIds.value.has(id),
-      cancelled: cancelledIds.value.has(id),
-      error: quantErrorMap.value[id] || null,
-      integrityInfo: modelIntegrityMap.value[id],
-      loaded: loadedModelIds.value.has(id),
-      active: activeModelIds.value.has(id),
-      consentRequired: opts?.consentRequired
+      cancelled: cancelledIds.value.has(id), error: quantErrorMap.value[id] || null,
+      integrityInfo: modelIntegrityMap.value[id], loaded: loadedModelIds.value.has(id),
+      active: activeModelIds.value.has(id), consentRequired: opts?.consentRequired
     });
   };
 
@@ -96,16 +99,15 @@ export function useModelHubSession() {
 
   const installedQuantsCount = computed(() => {
     let count = 0;
-    for (const id of CANONICAL_QUANT_IDS) {
-      if (downloadState.value[id]?.downloaded === true) count++;
-    }
+    for (const id of CANONICAL_QUANT_IDS) if (downloadState.value[id]?.downloaded === true) count++;
     return count;
   });
 
-  const compatibleCount = computed<number | null>(() => {
-    if (targetMemoryGb.value === null) return null;
-    return MODEL_REGISTRY.filter((m) => m.quants.some((q) => getQuantCompatibility(q.minRamGb, targetMemoryGb.value) === 'COMPATIBLE')).length;
-  });
+  const compatibleCount = computed<number | null>(() =>
+    targetMemoryGb.value === null
+      ? null
+      : MODEL_REGISTRY.filter((m) => m.quants.some((q) => getQuantCompatibility(q.minRamGb, targetMemoryGb.value) === 'COMPATIBLE')).length
+  );
 
   const ensureGlobalListeners = () => {
     if (listenersRegistered || typeof window === 'undefined' || !window.api) return;
@@ -114,16 +116,15 @@ export function useModelHubSession() {
     if (typeof (window.api as any).onModelDownloadProgress === 'function') {
       (window.api as any).onModelDownloadProgress((data: any) => {
         if (!data) return;
-        const filename = data.filename || downloadStore.currentFilename || '';
+        const fallbackFn = downloadStore.llmDownloadFilename || (downloadStore.taskType === 'download' ? downloadStore.currentFilename : '');
+        const filename = data.filename || fallbackFn || '';
         if (data.error) {
-          downloadStore.updateProgress(0, 0, filename, data.error);
           downloadActionError.value = data.error;
           if (filename) { quantErrorMap.value[filename] = data.error; syncQuantSnapshot(filename, 'llm-gguf'); }
           return;
         }
         const done = Number(data.bytes_done) || 0;
         const total = Number(data.total_bytes) || 0;
-        downloadStore.updateProgress(done, total, filename);
         if (filename) { cancelledIds.value.delete(filename); delete quantErrorMap.value[filename]; syncQuantSnapshot(filename, 'llm-gguf'); }
         if (total > 0 && done >= total && filename && CANONICAL_QUANT_IDS.has(filename)) {
           downloadState.value[filename] = { downloaded: true };
@@ -134,33 +135,32 @@ export function useModelHubSession() {
 
     if (typeof (window.api as any).onSttDownloadProgress === 'function') {
       (window.api as any).onSttDownloadProgress((data: any) => {
-        if (!data?.modelId) return;
-        const targetId = normalizeSttQuantId(data.modelId);
-        const isTerminal = data.status === 'completed' || data.status === 'error' || data.status === 'cancelled';
-        sttDownloadState.value[targetId] = {
-          downloading: !isTerminal,
-          percent: Number.isFinite(data.percent) ? data.percent : 0,
-          error: data.status === 'error' ? data.error || 'Ошибка скачивания STT' : undefined
-        };
+        const targetId = normalizeValidSttQuantId(data?.modelId);
+        if (!targetId) return;
+        const status = data?.status;
+        if (status !== 'downloading' && status !== 'verifying' && status !== 'completed' && status !== 'cancelled' && status !== 'error') return;
+        const prevPercent = sttDownloadState.value[targetId]?.percent ?? 0;
+        const nextPercent = Number.isFinite(data.percent) ? data.percent : prevPercent;
 
-        if (data.status === 'verifying') verifyingIds.value.add(targetId);
-        else verifyingIds.value.delete(targetId);
-
-        if (data.status === 'cancelled') {
-          cancelledIds.value.add(targetId);
-          delete quantErrorMap.value[targetId];
-        } else if (data.status === 'error') {
-          cancelledIds.value.delete(targetId);
-          quantErrorMap.value[targetId] = data.error || 'Ошибка скачивания STT модели';
-          downloadActionError.value = quantErrorMap.value[targetId];
-        } else if (data.status === 'downloading') {
-          cancelledIds.value.delete(targetId);
-          delete quantErrorMap.value[targetId];
-        } else if (data.status === 'completed') {
-          cancelledIds.value.delete(targetId);
-          delete quantErrorMap.value[targetId];
+        if (status === 'downloading') {
+          sttDownloadState.value[targetId] = { downloading: true, percent: Number.isFinite(data.percent) ? data.percent : 0, error: undefined };
+          verifyingIds.value.delete(targetId); cancelledIds.value.delete(targetId); delete quantErrorMap.value[targetId];
+        } else if (status === 'verifying') {
+          sttDownloadState.value[targetId] = { downloading: false, percent: nextPercent, error: undefined };
+          verifyingIds.value.add(targetId); cancelledIds.value.delete(targetId); delete quantErrorMap.value[targetId];
+        } else if (status === 'completed') {
+          sttDownloadState.value[targetId] = { downloading: false, percent: 100, error: undefined };
+          verifyingIds.value.delete(targetId); cancelledIds.value.delete(targetId); delete quantErrorMap.value[targetId];
           if (CANONICAL_QUANT_IDS.has(targetId)) downloadState.value[targetId] = { downloaded: true };
           checkAllStatuses();
+        } else if (status === 'cancelled') {
+          sttDownloadState.value[targetId] = { downloading: false, percent: 0, error: undefined };
+          verifyingIds.value.delete(targetId); cancelledIds.value.add(targetId); delete quantErrorMap.value[targetId];
+        } else if (status === 'error') {
+          const errMsg = data.error || 'Ошибка скачивания STT модели';
+          sttDownloadState.value[targetId] = { downloading: false, percent: nextPercent, error: data.error || 'Ошибка скачивания STT' };
+          verifyingIds.value.delete(targetId); cancelledIds.value.delete(targetId);
+          quantErrorMap.value[targetId] = errMsg; downloadActionError.value = errMsg;
         }
         syncQuantSnapshot(targetId);
       });
@@ -177,9 +177,7 @@ export function useModelHubSession() {
     if (hardwareInitialized) return;
     hardwareInitialized = true;
     const specs = await fetchSystemMemorySpecs();
-    systemRamGb.value = specs.ramGb;
-    systemVramGb.value = specs.vramGb;
-    useGpuCalc.value = specs.useGpu;
+    systemRamGb.value = specs.ramGb; systemVramGb.value = specs.vramGb; useGpuCalc.value = specs.useGpu;
   };
 
   const checkAllStatuses = async () => {
@@ -189,8 +187,7 @@ export function useModelHubSession() {
       ttsVerificationStatus.value = 'BUNDLED_UNVERIFIED';
       return;
     }
-    diskCheckStatus.value = 'CHECKING';
-    diskCheckError.value = null;
+    diskCheckStatus.value = 'CHECKING'; diskCheckError.value = null;
 
     try {
       const api = window.api as any;
@@ -201,12 +198,10 @@ export function useModelHubSession() {
       if (typeof api.getSttStatus === 'function') {
         try {
           const sttSets = extractSttRuntimeSets(await api.getSttStatus());
-          nextLoaded = sttSets.loaded;
-          nextActive = sttSets.active;
+          nextLoaded = sttSets.loaded; nextActive = sttSets.active;
         } catch {}
       }
-      loadedModelIds.value = nextLoaded;
-      activeModelIds.value = nextActive;
+      loadedModelIds.value = nextLoaded; activeModelIds.value = nextActive;
 
       for (const model of MODEL_REGISTRY) {
         if (model.type === 'llm-gguf' && typeof api.checkBuiltinModel === 'function') {
@@ -244,8 +239,7 @@ export function useModelHubSession() {
         }
       }
 
-      diskCheckStatus.value = 'SYNCED';
-      lastDiskCheckAt.value = Date.now();
+      diskCheckStatus.value = 'SYNCED'; lastDiskCheckAt.value = Date.now();
     } catch (e: any) {
       console.error('Failed to check model statuses:', e);
       diskCheckStatus.value = 'ERROR';
@@ -255,41 +249,77 @@ export function useModelHubSession() {
 
   const getQuantProgress = (id: string) => {
     const normalized = normalizeSttQuantId(id);
+    if (verifyingIds.value.has(normalized) || verifyingIds.value.has(id)) return 0;
     if (sttDownloadState.value[normalized]?.downloading) return sttDownloadState.value[normalized].percent;
     if (sttDownloadState.value[id]?.downloading) return sttDownloadState.value[id].percent;
-    if (downloadStore.isDownloading && downloadStore.currentFilename === id) {
+    if (downloadStore.isLlmDownloading && downloadStore.llmDownloadFilename === id) {
+      return Math.floor(parseFloat(downloadStore.llmProgressPercent) || 0);
+    }
+    if (downloadStore.isDownloading && downloadStore.taskType === 'download' && downloadStore.currentFilename === id) {
       return Math.floor(parseFloat(downloadStore.progressPercent) || 0);
     }
     return 0;
   };
 
+  const applyConfirmedSttCancel = (id: string, allowIdlePiniaTarget = false) => {
+    if (sttDownloadState.value[id]?.downloading === true) {
+      sttDownloadState.value[id] = { downloading: false, percent: 0 };
+      cancelledIds.value.add(id); delete quantErrorMap.value[id]; syncQuantSnapshot(id);
+    } else if (verifyingIds.value.has(id) && isSttVerificationCancellable(id)) {
+      verifyingIds.value.delete(id);
+      sttDownloadState.value[id] = { downloading: false, percent: 0 };
+      cancelledIds.value.add(id); delete quantErrorMap.value[id]; syncQuantSnapshot(id);
+    } else if (allowIdlePiniaTarget && !verifyingIds.value.has(id) && !downloadState.value[id]?.downloaded && !quantErrorMap.value[id]) {
+      sttDownloadState.value[id] = { downloading: false, percent: 0 };
+      cancelledIds.value.add(id); syncQuantSnapshot(id);
+    }
+  };
+
   const cancelActiveDownload = async (modelId?: string) => {
     downloadActionError.value = null;
-    if (modelId) {
-      const normalized = normalizeSttQuantId(modelId);
-      if (sttDownloadState.value[normalized]) sttDownloadState.value[normalized] = { downloading: false, percent: 0 };
-      verifyingIds.value.delete(normalized);
-      cancelledIds.value.add(normalized);
-      await downloadStore.cancelDownload(modelId);
-      syncQuantSnapshot(normalized);
+    const api = typeof window !== 'undefined' ? (window.api as any) : undefined;
+
+    if (modelId !== undefined) {
+      const targetId = normalizeValidSttQuantId(modelId);
+      if (!targetId) return;
+      const rawArg = modelId.trim();
+      const isCurrentPiniaSttTarget =
+        downloadStore.isDownloading && downloadStore.taskType === 'stt-download' &&
+        normalizeValidSttQuantId(downloadStore.currentFilename) === targetId;
+
+      let confirmed = false;
+      if (isCurrentPiniaSttTarget) confirmed = await downloadStore.cancelDownload(rawArg);
+      else if (typeof api?.cancelSttDownload === 'function') confirmed = isIpcCancelConfirmed(await api.cancelSttDownload(rawArg));
+      if (confirmed) applyConfirmedSttCancel(targetId, isCurrentPiniaSttTarget);
       return;
     }
-    const activeIds: string[] = [];
-    for (const key of Object.keys(sttDownloadState.value)) {
-      if (sttDownloadState.value[key]?.downloading) {
-        sttDownloadState.value[key] = { downloading: false, percent: 0 };
-        verifyingIds.value.delete(key);
-        cancelledIds.value.add(key);
-        activeIds.push(key);
+
+    const llmFilename = downloadStore.activeLlmDownloadFilename;
+    if (downloadStore.hasActiveLlmDownload) {
+      const llmConfirmed = await downloadStore.cancelLlmDownload(llmFilename || undefined);
+      if (llmConfirmed && llmFilename && !downloadState.value[llmFilename]?.downloaded && !quantErrorMap.value[llmFilename]) {
+        cancelledIds.value.add(llmFilename); syncQuantSnapshot(llmFilename, 'llm-gguf');
       }
     }
-    if (downloadStore.currentFilename) activeIds.push(downloadStore.currentFilename);
-    if (downloadStore.isDownloading) {
-      const fn = downloadStore.currentFilename;
-      await downloadStore.cancelDownload();
-      if (fn) cancelledIds.value.add(fn);
+
+    const activeSttIds = Object.keys(sttDownloadState.value).filter((k) => sttDownloadState.value[k]?.downloading);
+    const cancellableVerifyingIds = Array.from(verifyingIds.value).filter((id) => isSttVerificationCancellable(id));
+    const piniaSttId =
+      downloadStore.isDownloading && downloadStore.taskType === 'stt-download'
+        ? normalizeValidSttQuantId(downloadStore.currentFilename)
+        : null;
+
+    if (activeSttIds.length > 0 || cancellableVerifyingIds.length > 0 || piniaSttId !== null) {
+      const sttConfirmed =
+        typeof api?.cancelSttDownload === 'function' ? isIpcCancelConfirmed(await api.cancelSttDownload(undefined)) : false;
+      if (sttConfirmed) {
+        if (piniaSttId && downloadStore.isDownloading && downloadStore.taskType === 'stt-download') {
+          downloadStore.finishSttDownload(piniaSttId, false);
+        }
+        const candidates = new Set<string>([...activeSttIds, ...cancellableVerifyingIds, ...(piniaSttId ? [piniaSttId] : [])]);
+        for (const id of candidates) applyConfirmedSttCancel(id, id === piniaSttId);
+      }
     }
-    for (const id of activeIds) syncQuantSnapshot(id);
   };
 
   const downloadQuant = async (type: ModelType, id: string) => {
@@ -300,22 +330,19 @@ export function useModelHubSession() {
     downloadActionError.value = null;
     const quant = MODEL_REGISTRY.flatMap((m) => m.quants).find((q) => q.id === id);
     if (quant && getQuantCompatibility(quant.minRamGb, targetMemoryGb.value) === 'INCOMPATIBLE' && !confirmLowRam.value.has(id)) {
-      const next = new Set(confirmLowRam.value);
-      next.add(id);
-      confirmLowRam.value = next;
+      const next = new Set(confirmLowRam.value); next.add(id); confirmLowRam.value = next;
       return;
     }
     try {
       ensureGlobalListeners();
       const api = window.api as any;
       if (type === 'llm-gguf') {
-        cancelledIds.value.delete(id);
-        delete quantErrorMap.value[id];
-        downloadStore.updateProgress(0, quant?.sizeBytes || 0, id);
+        cancelledIds.value.delete(id); delete quantErrorMap.value[id];
+        downloadStore.startLlmDownload(id, quant?.sizeBytes || 0);
         syncQuantSnapshot(id, 'llm-gguf');
         const res = await api.downloadBuiltinModel(id);
         if (res && res.success === false) {
-          if (res.cancelled) { cancelledIds.value.add(id); downloadStore.finishDownload(false); }
+          if (res.cancelled) { cancelledIds.value.add(id); downloadStore.finishLlmDownload(id, false); }
           else {
             const errMsg = res.error || 'Ошибка скачивания GGUF модели';
             quantErrorMap.value[id] = errMsg;
@@ -325,20 +352,19 @@ export function useModelHubSession() {
           syncQuantSnapshot(id, 'llm-gguf');
         } else if (res?.success) {
           downloadState.value[id] = { downloaded: true };
-          downloadStore.finishDownload(true);
+          downloadStore.finishLlmDownload(id, true);
         }
         await checkAllStatuses();
       } else if (type === 'stt-streaming' || type === 'stt-file') {
         const targetId = normalizeSttQuantId(id);
-        cancelledIds.value.delete(targetId);
-        delete quantErrorMap.value[targetId];
+        cancelledIds.value.delete(targetId); delete quantErrorMap.value[targetId];
         sttDownloadState.value[targetId] = { downloading: true, percent: 0 };
         syncQuantSnapshot(targetId, type);
         const res = await api.downloadSttModel({ modelId: id, provider: type === 'stt-streaming' ? 'sherpa' : 'whisper' });
         if (res?.cancelled) {
-          cancelledIds.value.add(targetId);
+          verifyingIds.value.delete(targetId); cancelledIds.value.add(targetId);
           sttDownloadState.value[targetId] = { downloading: false, percent: 0 };
-          downloadStore.finishDownload(false);
+          downloadStore.finishSttDownload(targetId, false);
           syncQuantSnapshot(targetId, type);
         }
       }
@@ -366,7 +392,7 @@ export function useModelHubSession() {
     diskCheckStatus, diskCheckError, lastDiskCheckAt, downloadState,
     modelIntegrityMap, quantStateMap, sttDownloadState, ttsVerificationStatus,
     confirmLowRam, downloadActionError, installedQuantsCount, compatibleCount,
-    ensureGlobalListeners, isQuantDownloading, getQuantProgress,
+    verifyingIds, ensureGlobalListeners, isQuantDownloading, getQuantProgress,
     cancelActiveDownload, checkAllStatuses, downloadQuant, initializeSession
   };
 }

@@ -1,8 +1,13 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import { useUIStore } from '../../../stores/ui.store';
+import {
+  isIpcCancelConfirmed,
+  normalizeValidSttQuantId
+} from '../../../../shared/utils/stt-model-id';
 
 export const useModelDownloadStore = defineStore('modelDownload', () => {
+  // Shared telemetry slot state (single owner at a time)
   const isDownloading = ref(false);
   const bytesDone = ref(0);
   const totalBytes = ref(0);
@@ -18,6 +23,19 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
   const loadingStageText = ref('');
   const completedMessage = ref('');
   let completedClearTimer: any = null;
+
+  // Independent LLM operation state
+  const isLlmDownloading = ref(false);
+  const llmDownloadFilename = ref('');
+  const llmBytesDone = ref(0);
+  const llmTotalBytes = ref(0);
+  const llmErrorText = ref('');
+  const llmOperationToken = ref(0);
+  let llmCompletionTimer: any = null;
+
+  // Independent Loading operation state
+  const loadingState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const loadingErrorText = ref('');
 
   // Fallback Consent modal state
   const isConsentOpen = ref(false);
@@ -77,30 +95,7 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
     }
   };
 
-  const checkActiveDownload = async () => {
-    try {
-      if (window.api && (window.api as any).getActiveModelDownload) {
-        const active = await (window.api as any).getActiveModelDownload();
-        if (active && active.isDownloading) {
-          updateProgress(active.bytesDone, active.totalBytes, active.modelName);
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to check active download state:', e);
-    }
-  };
-
-  const setPausedForVoice = (paused: boolean) => {
-    isPausedForVoice.value = paused;
-    if (paused && isDownloading.value) {
-      statusText.value = 'Загрузка приостановлена: Голосовой ввод';
-      downloadSpeedBps.value = 0;
-    } else if (!paused && isDownloading.value && currentFilename.value) {
-      statusText.value = `Downloading ${currentFilename.value}...`;
-    }
-  };
-
-  // Speed and ETA calculation
+  // Speed and ETA calculation for the shared telemetry slot
   const lastTime = ref(0);
   const lastBytes = ref(0);
   const downloadSpeedBps = ref(0);
@@ -112,6 +107,17 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
       return Math.min(Math.max(lastExplicitPercent.value, 0), 100).toFixed(1);
     }
     const p = (bytesDone.value / totalBytes.value) * 100;
+    return Math.min(Math.max(p, 0), 100).toFixed(1);
+  });
+
+  const llmProgressPercent = computed(() => {
+    if (llmTotalBytes.value <= 0) {
+      if (isDownloading.value && taskType.value === 'download') {
+        return progressPercent.value;
+      }
+      return '0.0';
+    }
+    const p = (llmBytesDone.value / llmTotalBytes.value) * 100;
     return Math.min(Math.max(p, 0), 100).toFixed(1);
   });
 
@@ -127,7 +133,7 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
     if (speedSampleCount.value < 2 || downloadSpeedBps.value <= 0 || totalBytes.value <= 0) return '--:--';
     const remainingBytes = totalBytes.value - bytesDone.value;
     if (remainingBytes <= 0) return '00:00';
-    
+
     const secondsRemaining = Math.round(remainingBytes / downloadSpeedBps.value);
     if (!isFinite(secondsRemaining) || secondsRemaining < 0) return '--:--';
 
@@ -138,6 +144,81 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
     if (h > 0) return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   });
+
+  const resetSlotTelemetry = () => {
+    isDownloading.value = false;
+    bytesDone.value = 0;
+    totalBytes.value = 0;
+    lastExplicitPercent.value = 0;
+    currentFilename.value = '';
+    downloadSpeedBps.value = 0;
+    speedSampleCount.value = 0;
+    lastTime.value = 0;
+    lastBytes.value = 0;
+    useUIStore().setHighComputeLoad(false);
+  };
+
+  const isSlotFree = (): boolean => {
+    return !isDownloading.value && taskType.value === null;
+  };
+
+  const isSlotOwnedByLlm = (filename?: string): boolean => {
+    if (!isDownloading.value || taskType.value !== 'download') return false;
+    if (!currentFilename.value || !currentFilename.value.trim()) return false;
+    if (filename !== undefined) return currentFilename.value === filename;
+    return true;
+  };
+
+  const isSlotOwnedByStt = (normalizedSttId?: string): boolean => {
+    if (!isDownloading.value || taskType.value !== 'stt-download') return false;
+    const ownerId = normalizeValidSttQuantId(currentFilename.value);
+    if (ownerId === null) return false;
+    if (normalizedSttId !== undefined) return ownerId === normalizedSttId;
+    return true;
+  };
+
+  const isSlotOwnedByLoading = (): boolean => {
+    return !isDownloading.value && taskType.value === 'loading';
+  };
+
+  const promotePendingSlotOwner = (opts?: { preserveMessage?: boolean; preserveErrorText?: boolean }) => {
+    if (!isSlotFree()) return;
+
+    if (isLlmDownloading.value && llmDownloadFilename.value) {
+      isDownloading.value = true;
+      taskType.value = 'download';
+      currentFilename.value = llmDownloadFilename.value;
+      bytesDone.value = llmBytesDone.value;
+      totalBytes.value = llmTotalBytes.value;
+      lastExplicitPercent.value =
+        llmTotalBytes.value > 0 ? (llmBytesDone.value / llmTotalBytes.value) * 100 : 0;
+      lastTime.value = Date.now();
+      lastBytes.value = llmBytesDone.value;
+      downloadSpeedBps.value = 0;
+      speedSampleCount.value = 0;
+      statusText.value = isPausedForVoice.value
+        ? 'Загрузка приостановлена: Голосовой ввод'
+        : `Downloading ${llmDownloadFilename.value}...`;
+      if (!opts?.preserveErrorText) errorText.value = '';
+      if (!opts?.preserveMessage) completedMessage.value = '';
+      useUIStore().setHighComputeLoad(true);
+      return;
+    }
+
+    if (loadingState.value === 'loading') {
+      isDownloading.value = false;
+      taskType.value = 'loading';
+      currentFilename.value = '';
+      bytesDone.value = 0;
+      totalBytes.value = 0;
+      lastExplicitPercent.value = 0;
+      downloadSpeedBps.value = 0;
+      speedSampleCount.value = 0;
+      if (!opts?.preserveErrorText) errorText.value = '';
+      if (!opts?.preserveMessage) completedMessage.value = '';
+      useUIStore().setHighComputeLoad(false);
+    }
+  };
 
   const recordSpeed = (done: number, total: number) => {
     const now = Date.now();
@@ -169,19 +250,171 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
     }
   };
 
-  const updateProgress = (done: number, total: number, filename: string, error?: string) => {
-    if (error) {
-      errorText.value = error;
-      statusText.value = `Error: ${error}`;
-      isDownloading.value = false;
+  const setPausedForVoice = (paused: boolean) => {
+    isPausedForVoice.value = paused;
+    if (paused && isDownloading.value) {
+      statusText.value = 'Загрузка приостановлена: Голосовой ввод';
+      downloadSpeedBps.value = 0;
+    } else if (!paused && isDownloading.value && currentFilename.value) {
+      statusText.value =
+        taskType.value === 'stt-download'
+          ? `Загрузка STT: ${currentFilename.value}`
+          : `Downloading ${currentFilename.value}...`;
+    }
+  };
+
+  const startLlmDownload = (filename: string, initialTotalBytes = 0) => {
+    const trimmed = typeof filename === 'string' ? filename.trim() : '';
+    if (!trimmed) return;
+
+    const previousFilename = llmDownloadFilename.value;
+    if (llmCompletionTimer) {
+      clearTimeout(llmCompletionTimer);
+      llmCompletionTimer = null;
+    }
+
+    llmOperationToken.value += 1;
+    isLlmDownloading.value = true;
+    llmDownloadFilename.value = trimmed;
+    llmBytesDone.value = 0;
+    llmTotalBytes.value = initialTotalBytes > 0 ? initialTotalBytes : 0;
+    llmErrorText.value = '';
+
+    // If the slot was owned by a previous LLM download, transition the slot to the explicitly started LLM download
+    if (isDownloading.value && taskType.value === 'download' && currentFilename.value === previousFilename) {
+      currentFilename.value = trimmed;
+      bytesDone.value = 0;
+      totalBytes.value = llmTotalBytes.value;
+      lastExplicitPercent.value = 0;
+      lastTime.value = Date.now();
+      lastBytes.value = 0;
       downloadSpeedBps.value = 0;
       speedSampleCount.value = 0;
-      useUIStore().setHighComputeLoad(false);
+      errorText.value = '';
+      completedMessage.value = '';
+      statusText.value = `Downloading ${trimmed}...`;
       return;
     }
 
-    const wasNotDownloading = !isDownloading.value;
-    if (wasNotDownloading) {
+    updateProgress(0, llmTotalBytes.value, trimmed);
+  };
+
+  const finishLlmDownload = (
+    filename?: string,
+    preserveMessage = false,
+    customCompletedMessage?: string
+  ): boolean => {
+    const target = typeof filename === 'string' && filename.trim() ? filename.trim() : undefined;
+    const matchesIndependent =
+      isLlmDownloading.value && (target === undefined || llmDownloadFilename.value === target);
+    const matchesSlot = isSlotOwnedByLlm(target);
+
+    if (!matchesIndependent && !matchesSlot) {
+      return false;
+    }
+
+    if (llmCompletionTimer) {
+      clearTimeout(llmCompletionTimer);
+      llmCompletionTimer = null;
+    }
+
+    llmOperationToken.value += 1;
+    if (matchesIndependent) {
+      isLlmDownloading.value = false;
+      llmDownloadFilename.value = '';
+      llmBytesDone.value = 0;
+      llmTotalBytes.value = 0;
+      if (!preserveMessage) {
+        llmErrorText.value = '';
+      }
+    }
+
+    if (matchesSlot) {
+      if (customCompletedMessage) {
+        completedMessage.value = customCompletedMessage;
+      }
+      resetSlotTelemetry();
+      taskType.value = null;
+      if (!preserveMessage) {
+        userDismissed.value = false;
+        errorText.value = '';
+      }
+      promotePendingSlotOwner({ preserveMessage });
+    }
+
+    return true;
+  };
+
+  const finishSttDownload = (modelId: string, preserveMessage = false): boolean => {
+    const targetId = normalizeValidSttQuantId(modelId);
+    if (targetId === null || !isSlotOwnedByStt(targetId)) {
+      return false;
+    }
+    resetSlotTelemetry();
+    taskType.value = null;
+    if (!preserveMessage) {
+      userDismissed.value = false;
+      errorText.value = '';
+    }
+    promotePendingSlotOwner({ preserveMessage });
+    return true;
+  };
+
+  const updateProgress = (done: number, total: number, filename: string, error?: string) => {
+    const cleanFilename = typeof filename === 'string' ? filename.trim() : '';
+    if (!cleanFilename) return;
+
+    // Guard against foreign/stale LLM progress events for a different filename when an LLM operation is already active
+    if (isLlmDownloading.value && llmDownloadFilename.value && llmDownloadFilename.value !== cleanFilename) {
+      return;
+    }
+    if (!isLlmDownloading.value && isSlotOwnedByLlm() && currentFilename.value !== cleanFilename) {
+      return;
+    }
+
+    if (error) {
+      if (llmCompletionTimer) {
+        clearTimeout(llmCompletionTimer);
+        llmCompletionTimer = null;
+      }
+      llmOperationToken.value += 1;
+      isLlmDownloading.value = false;
+      llmDownloadFilename.value = '';
+      llmBytesDone.value = 0;
+      llmTotalBytes.value = 0;
+      llmErrorText.value = error;
+
+      if (isSlotOwnedByLlm(cleanFilename)) {
+        errorText.value = error;
+        statusText.value = `Error: ${error}`;
+        resetSlotTelemetry();
+        taskType.value = null;
+        promotePendingSlotOwner({ preserveErrorText: true });
+      } else if (isSlotFree()) {
+        errorText.value = error;
+        statusText.value = `Error: ${error}`;
+      }
+      return;
+    }
+
+    const safeDone = Number.isFinite(done) && done >= 0 ? done : 0;
+    const safeTotal =
+      Number.isFinite(total) && total > 0
+        ? total
+        : llmTotalBytes.value > 0
+          ? llmTotalBytes.value
+          : 0;
+
+    if (!isLlmDownloading.value) {
+      llmOperationToken.value += 1;
+      isLlmDownloading.value = true;
+      llmDownloadFilename.value = cleanFilename;
+      llmErrorText.value = '';
+    }
+    llmBytesDone.value = safeDone;
+    llmTotalBytes.value = safeTotal;
+
+    if (isSlotFree()) {
       isDownloading.value = true;
       taskType.value = 'download';
       userDismissed.value = false;
@@ -189,102 +422,204 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
       completedMessage.value = '';
       useUIStore().setHighComputeLoad(true);
       lastTime.value = Date.now();
-      lastBytes.value = done;
-      bytesDone.value = done;
-      totalBytes.value = total;
+      lastBytes.value = safeDone;
+      bytesDone.value = safeDone;
+      totalBytes.value = safeTotal;
+      lastExplicitPercent.value = safeTotal > 0 ? (safeDone / safeTotal) * 100 : 0;
       downloadSpeedBps.value = 0;
       speedSampleCount.value = 0;
-    } else {
-      recordSpeed(done, total);
+      currentFilename.value = cleanFilename;
+      statusText.value = `Downloading ${cleanFilename}...`;
+    } else if (isSlotOwnedByLlm(cleanFilename)) {
+      recordSpeed(safeDone, safeTotal);
+      lastExplicitPercent.value = safeTotal > 0 ? (safeDone / safeTotal) * 100 : 0;
+      currentFilename.value = cleanFilename;
+      statusText.value = `Downloading ${cleanFilename}...`;
     }
 
-    currentFilename.value = filename;
-    statusText.value = `Downloading ${filename}...`;
+    if (safeDone >= safeTotal && safeTotal > 0) {
+      const tokenAtSchedule = llmOperationToken.value;
+      if (llmCompletionTimer) clearTimeout(llmCompletionTimer);
+      llmCompletionTimer = setTimeout(() => {
+        llmCompletionTimer = null;
+        if (
+          !isLlmDownloading.value ||
+          llmDownloadFilename.value !== cleanFilename ||
+          llmOperationToken.value !== tokenAtSchedule
+        ) {
+          return;
+        }
+        finishLlmDownload(
+          cleanFilename,
+          true,
+          `Модель ${cleanFilename || 'нейросети'} успешно скачана`
+        );
+      }, 1000);
+    }
+  };
 
-    if (done >= total && total > 0) {
-      setTimeout(() => {
-        completedMessage.value = `Модель ${filename || 'нейросети'} успешно скачана`;
-        finishDownload(true);
-      }, 1000); // 1s grace period
+  const checkActiveDownload = async () => {
+    try {
+      if (window.api && (window.api as any).getActiveModelDownload) {
+        const active = await (window.api as any).getActiveModelDownload();
+        if (active && active.isDownloading && active.modelName) {
+          updateProgress(active.bytesDone, active.totalBytes, active.modelName);
+        }
+      }
+    } catch (e) {
+      console.warn('Failed to check active download state:', e);
     }
   };
 
   const updateLoadingStatus = (data: { modelName: string; status: 'loading' | 'ready' | 'error' }) => {
-    if (completedClearTimer) clearTimeout(completedClearTimer);
+    if (!data || (data.status !== 'loading' && data.status !== 'ready' && data.status !== 'error')) return;
+    const incomingModel = typeof data.modelName === 'string' && data.modelName.trim() ? data.modelName.trim() : '';
 
     if (data.status === 'loading') {
-      taskType.value = 'loading';
-      loadingModelName.value = data.modelName || 'Qwen2.5';
+      loadingState.value = 'loading';
+      loadingModelName.value = incomingModel || 'Qwen2.5';
       loadingStageText.value = 'Инициализация весов в RAM/VRAM...';
-      userDismissed.value = false;
-      errorText.value = '';
-      completedMessage.value = '';
-    } else if (data.status === 'ready') {
-      taskType.value = null;
-      loadingStageText.value = 'Готово';
-      completedMessage.value = `Модель ${data.modelName || 'нейросети'} готова к работе`;
-      completedClearTimer = setTimeout(() => {
+      loadingErrorText.value = '';
+      if (isSlotFree() || isSlotOwnedByLoading()) {
+        if (completedClearTimer) clearTimeout(completedClearTimer);
+        taskType.value = 'loading';
+        userDismissed.value = false;
+        errorText.value = '';
         completedMessage.value = '';
+      }
+      return;
+    }
+
+    if (loadingState.value === 'loading' && incomingModel && loadingModelName.value && loadingModelName.value !== incomingModel) {
+      return;
+    }
+
+    if (data.status === 'ready') {
+      const resolvedName = incomingModel || loadingModelName.value || 'нейросети';
+      loadingState.value = 'ready';
+      loadingStageText.value = 'Готово';
+      loadingErrorText.value = '';
+      if (isSlotOwnedByLoading()) {
+        if (completedClearTimer) clearTimeout(completedClearTimer);
+        taskType.value = null;
+        completedMessage.value = `Модель ${resolvedName} готова к работе`;
+        completedClearTimer = setTimeout(() => {
+          completedMessage.value = '';
+          if (loadingState.value !== 'loading') {
+            loadingModelName.value = '';
+            loadingStageText.value = '';
+          }
+        }, 3500);
+        promotePendingSlotOwner({ preserveMessage: true });
+      } else {
         loadingModelName.value = '';
         loadingStageText.value = '';
-      }, 3500);
-    } else if (data.status === 'error') {
-      taskType.value = null;
-      errorText.value = `Ошибка загрузки модели ${data.modelName || ''}`;
+      }
+      return;
+    }
+
+    if (data.status === 'error') {
+      const errMsg = `Ошибка загрузки модели ${incomingModel || loadingModelName.value || ''}`;
+      loadingState.value = 'error';
       loadingStageText.value = 'Сбой';
+      loadingErrorText.value = errMsg;
+      if (isSlotOwnedByLoading()) {
+        if (completedClearTimer) clearTimeout(completedClearTimer);
+        taskType.value = null;
+        errorText.value = errMsg;
+        promotePendingSlotOwner({ preserveErrorText: true });
+      }
     }
   };
 
-  const updateSttProgress = (data: { modelId: string; percent: number; status: string; error?: string; bytes_done?: number; total_bytes?: number }) => {
-    if (completedClearTimer) clearTimeout(completedClearTimer);
-    if (data.status === 'cancelled') {
-      if (!currentFilename.value || currentFilename.value === data.modelId) finishDownload(false);
-      return;
-    }
-    if (data.error || data.status === 'error') {
-      errorText.value = data.error || 'Ошибка скачивания голосовой модели';
-      isDownloading.value = false;
-      downloadSpeedBps.value = 0;
-      speedSampleCount.value = 0;
-      useUIStore().setHighComputeLoad(false);
-      return;
-    }
-    if (data.status === 'completed' || data.percent >= 100) {
-      completedMessage.value = `Голосовая модель ${data.modelId} готова`;
-      finishDownload(true);
-      completedClearTimer = setTimeout(() => { completedMessage.value = ''; }, 3500);
+  const updateSttProgress = (data: {
+    modelId: string;
+    percent: number;
+    status: string;
+    error?: string;
+    bytes_done?: number;
+    total_bytes?: number;
+  }) => {
+    const incomingId = normalizeValidSttQuantId(data?.modelId);
+    if (incomingId === null) return;
+    const status = data?.status;
+    if (status !== 'downloading' && status !== 'verifying' && status !== 'completed' && status !== 'cancelled' && status !== 'error') {
       return;
     }
 
-    lastExplicitPercent.value = typeof data.percent === 'number' ? data.percent : 0;
-    const isSameModel = currentFilename.value === data.modelId;
-    const knownTotal = data.total_bytes && data.total_bytes > 0
-      ? data.total_bytes
-      : (isSameModel && totalBytes.value > 0 ? totalBytes.value : 0);
-    const done = data.bytes_done !== undefined && data.bytes_done >= 0
-      ? data.bytes_done
-      : (knownTotal > 0 ? Math.round((lastExplicitPercent.value / 100) * knownTotal) : (isSameModel ? bytesDone.value : 0));
+    // Fail-closed when slot belongs to LLM, loading, or an unrecognized occupied state
+    if (taskType.value === 'loading') return;
+    if (isDownloading.value && taskType.value !== 'stt-download') return;
 
-    const wasNotDownloading = !isDownloading.value || !isSameModel;
-    if (wasNotDownloading) {
-      isDownloading.value = true;
-      taskType.value = 'stt-download';
-      userDismissed.value = false;
-      errorText.value = '';
-      completedMessage.value = '';
-      useUIStore().setHighComputeLoad(true);
-      lastTime.value = Date.now();
-      lastBytes.value = done;
-      bytesDone.value = done;
-      totalBytes.value = knownTotal;
-      downloadSpeedBps.value = 0;
-      speedSampleCount.value = 0;
-    } else {
+    if (isDownloading.value && taskType.value === 'stt-download') {
+      const currentOwnerId = normalizeValidSttQuantId(currentFilename.value);
+      if (currentOwnerId === null || currentOwnerId !== incomingId) return;
+
+      if (completedClearTimer) clearTimeout(completedClearTimer);
+
+      if (status === 'cancelled' || status === 'verifying') {
+        finishSttDownload(incomingId, false);
+        return;
+      }
+
+      if (status === 'error') {
+        errorText.value = data.error || 'Ошибка скачивания голосовой модели';
+        resetSlotTelemetry();
+        taskType.value = null;
+        promotePendingSlotOwner({ preserveErrorText: true });
+        return;
+      }
+
+      if (status === 'completed') {
+        completedMessage.value = `Голосовая модель ${incomingId} готова`;
+        finishSttDownload(incomingId, true);
+        completedClearTimer = setTimeout(() => {
+          completedMessage.value = '';
+        }, 3500);
+        return;
+      }
+
+      lastExplicitPercent.value = typeof data.percent === 'number' ? data.percent : 0;
+      const knownTotal = data.total_bytes && data.total_bytes > 0 ? data.total_bytes : totalBytes.value > 0 ? totalBytes.value : 0;
+      const done =
+        data.bytes_done !== undefined && data.bytes_done >= 0
+          ? data.bytes_done
+          : knownTotal > 0
+            ? Math.round((lastExplicitPercent.value / 100) * knownTotal)
+            : bytesDone.value;
+
       recordSpeed(done, knownTotal);
+      currentFilename.value = incomingId;
+      statusText.value = `Загрузка STT: ${incomingId}`;
+      return;
     }
 
-    currentFilename.value = data.modelId;
-    statusText.value = data.status === 'verifying' ? `Проверка STT: ${data.modelId}` : `Загрузка STT: ${data.modelId}`;
+    if (!isSlotFree() || status !== 'downloading') return;
+
+    if (completedClearTimer) clearTimeout(completedClearTimer);
+    lastExplicitPercent.value = typeof data.percent === 'number' ? data.percent : 0;
+    const knownTotal = data.total_bytes && data.total_bytes > 0 ? data.total_bytes : 0;
+    const done =
+      data.bytes_done !== undefined && data.bytes_done >= 0
+        ? data.bytes_done
+        : knownTotal > 0
+          ? Math.round((lastExplicitPercent.value / 100) * knownTotal)
+          : 0;
+
+    isDownloading.value = true;
+    taskType.value = 'stt-download';
+    userDismissed.value = false;
+    errorText.value = '';
+    completedMessage.value = '';
+    useUIStore().setHighComputeLoad(true);
+    lastTime.value = Date.now();
+    lastBytes.value = done;
+    bytesDone.value = done;
+    totalBytes.value = knownTotal;
+    downloadSpeedBps.value = 0;
+    speedSampleCount.value = 0;
+    currentFilename.value = incomingId;
+    statusText.value = `Загрузка STT: ${incomingId}`;
   };
 
   const closeOverlay = () => { userDismissed.value = true; };
@@ -292,31 +627,109 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
   const expand = () => { isCollapsed.value = false; userDismissed.value = false; };
   const collapse = () => { isCollapsed.value = true; };
 
-  const cancelDownload = async (modelId?: string) => {
-    const targetSttId = modelId || (taskType.value === 'stt-download' ? currentFilename.value || undefined : undefined);
+  const cancelLlmDownload = async (expectedFilename?: string): Promise<boolean> => {
+    const hasIndependentLlm = isLlmDownloading.value && Boolean(llmDownloadFilename.value);
+    const hasSlotLlm = isSlotOwnedByLlm();
+    if (!hasIndependentLlm && !hasSlotLlm) return false;
+
+    const activeFilename = hasIndependentLlm ? llmDownloadFilename.value : currentFilename.value;
+    if (expectedFilename !== undefined && expectedFilename.trim() !== activeFilename) return false;
+
+    const api = (typeof window !== 'undefined' ? window.api : undefined) as any;
+    if (typeof api?.cancelBuiltinModelDownload !== 'function') return false;
+
+    const tokenBefore = llmOperationToken.value;
     try {
-      const api = window.api as any;
-      if (!modelId && taskType.value !== 'stt-download' && typeof api?.cancelBuiltinModelDownload === 'function') await api.cancelBuiltinModelDownload();
-      if (typeof api?.cancelSttDownload === 'function') await api.cancelSttDownload(targetSttId);
-    } catch (e) { console.warn('Failed to cancel download via IPC:', e); }
-    finishDownload();
+      const res = await api.cancelBuiltinModelDownload();
+      if (!isIpcCancelConfirmed(res)) return false;
+    } catch (e) {
+      console.warn('Failed to cancel LLM download via IPC:', e);
+      return false;
+    }
+
+    const stillMatchesIndependent =
+      isLlmDownloading.value && llmDownloadFilename.value === activeFilename && llmOperationToken.value === tokenBefore;
+    const stillMatchesSlot = isSlotOwnedByLlm(activeFilename);
+    if (!stillMatchesIndependent && !stillMatchesSlot) return false;
+
+    return finishLlmDownload(activeFilename, false);
+  };
+
+  const cancelDownload = async (modelId?: string): Promise<boolean> => {
+    const api = (typeof window !== 'undefined' ? window.api : undefined) as any;
+
+    if (modelId !== undefined) {
+      const targetId = normalizeValidSttQuantId(modelId);
+      if (targetId === null || !isSlotOwnedByStt(targetId) || typeof api?.cancelSttDownload !== 'function') {
+        return false;
+      }
+      try {
+        const res = await api.cancelSttDownload(modelId.trim());
+        if (!isIpcCancelConfirmed(res)) return false;
+      } catch (e) {
+        console.warn('Failed to cancel targeted STT download via IPC:', e);
+        return false;
+      }
+      if (!isSlotOwnedByStt(targetId)) return false;
+      return finishSttDownload(targetId, false);
+    }
+
+    if (!isDownloading.value) return false;
+
+    if (taskType.value === 'download') {
+      if (!currentFilename.value || !currentFilename.value.trim()) return false;
+      return cancelLlmDownload(currentFilename.value);
+    }
+
+    if (taskType.value === 'stt-download') {
+      const ownerId = normalizeValidSttQuantId(currentFilename.value);
+      const rawFilename = currentFilename.value.trim();
+      if (ownerId === null || typeof api?.cancelSttDownload !== 'function') return false;
+      try {
+        const res = await api.cancelSttDownload(rawFilename);
+        if (!isIpcCancelConfirmed(res)) return false;
+      } catch (e) {
+        console.warn('Failed to cancel STT slot download via IPC:', e);
+        return false;
+      }
+      if (!isSlotOwnedByStt(ownerId)) return false;
+      return finishSttDownload(ownerId, false);
+    }
+
+    return false;
   };
 
   const finishDownload = (preserveMessage = false) => {
-    isDownloading.value = false;
-    bytesDone.value = 0;
-    totalBytes.value = 0;
-    lastExplicitPercent.value = 0;
-    currentFilename.value = '';
-    downloadSpeedBps.value = 0;
-    speedSampleCount.value = 0;
-    useUIStore().setHighComputeLoad(false);
+    if (llmCompletionTimer) {
+      clearTimeout(llmCompletionTimer);
+      llmCompletionTimer = null;
+    }
+    llmOperationToken.value += 1;
+    isLlmDownloading.value = false;
+    llmDownloadFilename.value = '';
+    llmBytesDone.value = 0;
+    llmTotalBytes.value = 0;
+    resetSlotTelemetry();
     if (!preserveMessage) {
       userDismissed.value = false;
       errorText.value = '';
+      llmErrorText.value = '';
+      taskType.value = null;
+      loadingState.value = 'idle';
+      loadingModelName.value = '';
+      loadingStageText.value = '';
+      loadingErrorText.value = '';
+    } else {
       taskType.value = null;
     }
   };
+
+  const hasActiveLlmDownload = computed(() => isLlmDownloading.value || (isDownloading.value && taskType.value === 'download'));
+  const activeLlmDownloadFilename = computed(() => {
+    if (isLlmDownloading.value) return llmDownloadFilename.value;
+    if (isDownloading.value && taskType.value === 'download') return currentFilename.value;
+    return '';
+  });
 
   const hasActiveNotification = computed(() => {
     if (userDismissed.value) return false;
@@ -335,9 +748,7 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
   const resetHfCooldown = async () => {
     hfCooldownSeconds.value = 0;
     try {
-      if (window.api && (window.api as any).resetHfCooldown) {
-        await (window.api as any).resetHfCooldown();
-      }
+      if (window.api && (window.api as any).resetHfCooldown) await (window.api as any).resetHfCooldown();
     } catch (e) {
       console.warn('Failed to reset HF cooldown:', e);
     }
@@ -353,45 +764,16 @@ export const useModelDownloadStore = defineStore('modelDownload', () => {
   });
 
   return {
-    isDownloading,
-    userDismissed,
-    isCollapsed,
-    taskType,
-    loadingModelName,
-    loadingStageText,
-    completedMessage,
-    hasActiveNotification,
-    displayTitle,
-    hfCooldownSeconds,
-    isHfCooldown,
-    resetHfCooldown,
-    bytesDone,
-    totalBytes,
-    currentFilename,
-    statusText,
-    errorText,
-    progressPercent,
-    downloadSpeedFormatted,
-    estimatedTimeFormatted,
-    isPausedForVoice,
-    isConsentOpen,
-    consentModelName,
-    consentSizeBytes,
-    consentReason,
-    consentTimeoutSeconds,
-    showConsentDialog,
-    approveConsent,
-    rejectConsent,
-    checkActiveDownload,
-    setPausedForVoice,
-    updateProgress,
-    updateLoadingStatus,
-    updateSttProgress,
-    toggleCollapse,
-    expand,
-    collapse,
-    closeOverlay,
-    cancelDownload,
-    finishDownload
+    isDownloading, userDismissed, isCollapsed, taskType, loadingModelName, loadingStageText,
+    loadingState, loadingErrorText, completedMessage, hasActiveNotification, displayTitle,
+    hfCooldownSeconds, isHfCooldown, resetHfCooldown, bytesDone, totalBytes, currentFilename,
+    statusText, errorText, progressPercent, downloadSpeedFormatted, estimatedTimeFormatted,
+    isPausedForVoice, isLlmDownloading, llmDownloadFilename, llmBytesDone, llmTotalBytes,
+    llmErrorText, llmProgressPercent, hasActiveLlmDownload, activeLlmDownloadFilename,
+    isConsentOpen, consentModelName, consentSizeBytes, consentReason, consentTimeoutSeconds,
+    showConsentDialog, approveConsent, rejectConsent, checkActiveDownload, setPausedForVoice,
+    startLlmDownload, finishLlmDownload, finishSttDownload, cancelLlmDownload, updateProgress,
+    updateLoadingStatus, updateSttProgress, toggleCollapse, expand, collapse, closeOverlay,
+    cancelDownload, finishDownload
   };
 });

@@ -31,6 +31,7 @@ export interface AiStatusSnapshot {
   diskCheckStatus: DiskCheckStatus;
   installedQuantsCount: number;
   hasActiveDownload: boolean;
+  hasActiveVerification?: boolean;
 }
 
 export function isProviderConfigured(p: AIProvider): boolean {
@@ -278,6 +279,8 @@ export function computeAiSectionStatuses(
   let modelsStatus: SubsystemStatusSummary;
   if (ctx.hasActiveDownload) {
     modelsStatus = { label: 'ЗАГРУЗКА...', tone: 'warn', detail: 'Идёт скачивание модели' };
+  } else if (ctx.hasActiveVerification) {
+    modelsStatus = { label: 'ПРОВЕРКА SHA-256', tone: 'warn', detail: 'Проверка контрольной суммы модели' };
   } else if (ctx.diskCheckStatus === 'CHECKING') {
     modelsStatus = { label: 'ПРОВЕРКА ДИСКА', tone: 'warn', detail: 'Сканирование каталога' };
   } else if (ctx.diskCheckStatus === 'ERROR') {

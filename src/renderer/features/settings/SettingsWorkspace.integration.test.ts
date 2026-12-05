@@ -512,7 +512,8 @@ describe('SettingsWorkspace Integration Tests (Split Navigation, Telemetry, IPC 
     nav.activeSection.value = 'section-providers';
     await nextTick();
 
-    // Emit GGUF progress while on section-providers
+    // Emit GGUF progress while on section-providers (App.vue updates downloadStore; session listener updates session state)
+    downloadStore.updateProgress(195 * 1024 * 1024, 390 * 1024 * 1024, ggufQuantId);
     ggufProgressCallback!({
       filename: ggufQuantId,
       bytes_done: 195 * 1024 * 1024,

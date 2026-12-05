@@ -373,13 +373,30 @@ describe('useSettingsNav Infrastructure & Intelligence Telemetry Tests', () => {
     expect(disabledFallback.tone).toBe('off');
   });
 
-  it('should expose live aiSectionStatuses reactive summary via useSettingsNav', () => {
+  it('should expose live aiSectionStatuses reactive summary via useSettingsNav and reflect ПРОВЕРКА SHA-256 when verifyingIds is non-empty', () => {
+    const hub = useModelHubSession();
     const { aiSectionStatuses } = useSettingsNav();
     expect(aiSectionStatuses.value).not.toBeNull();
     expect(aiSectionStatuses.value?.['section-router']).toBeDefined();
     expect(aiSectionStatuses.value?.['section-providers']).toBeDefined();
     expect(aiSectionStatuses.value?.['section-local']).toBeDefined();
     expect(aiSectionStatuses.value?.['section-models']).toBeDefined();
+
+    // When verifyingIds has an entry and no download is active -> ПРОВЕРКА SHA-256
+    hub.verifyingIds.value.add('gigaam-ctc');
+    expect(aiSectionStatuses.value?.['section-models']).toEqual({
+      label: 'ПРОВЕРКА SHA-256',
+      tone: 'warn',
+      detail: 'Проверка контрольной суммы модели'
+    });
+
+    // When an active download is also running -> ЗАГРУЗКА... takes priority over ПРОВЕРКА SHA-256
+    hub.sttDownloadState.value['zipformer-ru'] = { downloading: true, percent: 25 };
+    expect(aiSectionStatuses.value?.['section-models']).toEqual({
+      label: 'ЗАГРУЗКА...',
+      tone: 'warn',
+      detail: 'Идёт скачивание модели'
+    });
   });
 
   it('should compute honest local contour statuses (unprobed vs missing vs ready vs verified) without false АКТИВЕН (P1 3.3)', () => {

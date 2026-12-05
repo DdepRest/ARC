@@ -6,6 +6,20 @@ import {
 } from '../../../../shared/utils/voice-model-state-machine';
 import type { ModelIntegrityRecord, ModelProvenanceRecord } from '../../../../shared/types/model-integrity';
 
+import {
+  KNOWN_CANONICAL_STT_IDS,
+  isIpcCancelConfirmed,
+  normalizeSttQuantId,
+  normalizeValidSttQuantId
+} from '../../../../shared/utils/stt-model-id';
+
+export {
+  KNOWN_CANONICAL_STT_IDS,
+  isIpcCancelConfirmed,
+  normalizeSttQuantId,
+  normalizeValidSttQuantId
+};
+
 export type QuantCompatibility = 'COMPATIBLE' | 'INCOMPATIBLE' | 'UNKNOWN';
 export type DiskCheckStatus = 'IDLE' | 'CHECKING' | 'SYNCED' | 'ERROR' | 'UNAVAILABLE';
 export type TtsVerificationStatus = 'UNCHECKED' | 'ACTIVE' | 'BUNDLED_UNVERIFIED' | 'TAMPERED';
@@ -16,13 +30,8 @@ export function getQuantCompatibility(minRamGb: number, targetMemoryGb: number |
   return minRamGb <= targetMemoryGb ? 'COMPATIBLE' : 'INCOMPATIBLE';
 }
 
-export function normalizeSttQuantId(rawId: string): string {
-  if (rawId === 'zipformer-ru' || rawId === 'sherpa-zipformer-ru' || rawId === 'sherpa-ru-archive.tar.bz2') return 'zipformer-ru';
-  if (rawId === 'sherpa-en-archive.tar.bz2' || rawId === 'sherpa-zipformer-en' || rawId === 'zipformer-en') return 'sherpa-en-archive.tar.bz2';
-  if (rawId === 'whisper-small') return 'whisper-small';
-  if (rawId === 'Xenova/whisper-base' || rawId === 'whisper-base-ru' || rawId === 'whisper-base') return 'Xenova/whisper-base';
-  if (rawId === 'ggml-medium.bin' || rawId === 'whisper-medium-ru' || rawId === 'whisper-medium') return 'ggml-medium.bin';
-  return rawId;
+export function isSttVerificationCancellable(modelId: string): boolean {
+  return normalizeValidSttQuantId(modelId) === 'gigaam-ctc';
 }
 
 export function modelTypeToKind(type: ModelType): ResourceComponentKind {

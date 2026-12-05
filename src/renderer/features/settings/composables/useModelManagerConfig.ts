@@ -1,6 +1,6 @@
 import { ref, computed, type Ref, type ComputedRef } from 'vue';
 import { MODEL_REGISTRY, type CuratedModel, type ModelType } from '../components/sections/model-hub.registry';
-import { getQuantCompatibility, type DiskCheckStatus } from '../logic/model-hub-state.helper';
+import { getQuantCompatibility, isSttVerificationCancellable, type DiskCheckStatus } from '../logic/model-hub-state.helper';
 
 export type ModelSortBy = 'quality' | 'speed' | 'size';
 export type ModelSizeFilter = 'all' | '<1' | '1-4' | '4-8' | '>8';
@@ -21,11 +21,22 @@ export interface ActiveSttDownload extends SttDownloadEntry {
   id: string;
 }
 
+export interface ActiveSttVerification {
+  id: string;
+  isCancellable: boolean;
+}
+
 export interface ModelDownloadDisplayStore {
   isDownloading: boolean;
+  taskType: 'download' | 'loading' | 'stt-download' | null;
   currentFilename: string;
   progressPercent: string;
   isPausedForVoice: boolean;
+  isLlmDownloading?: boolean;
+  llmDownloadFilename?: string;
+  llmProgressPercent?: string;
+  hasActiveLlmDownload?: boolean;
+  activeLlmDownloadFilename?: string;
 }
 
 export interface ModelsHeaderStatus {
@@ -47,6 +58,7 @@ export interface UseModelManagerConfigOptions {
   diskCheckStatus: Ref<DiskCheckStatus>;
   diskCheckError: Ref<string | null>;
   sttDownloadState: Ref<Record<string, SttDownloadEntry>>;
+  verifyingIds: Ref<Set<string>>;
   installedQuantsCount: ComputedRef<number> | Ref<number>;
 }
 
@@ -63,7 +75,9 @@ export interface UseModelManagerConfigReturn {
   totalModelsCount: ComputedRef<number>;
   filteredModels: ComputedRef<CuratedModel[]>;
   activeSttDownload: ComputedRef<ActiveSttDownload | null>;
+  activeSttVerification: ComputedRef<ActiveSttVerification | null>;
   hasAnyActiveDownload: ComputedRef<boolean>;
+  isActiveDownloadTelemetryOwned: ComputedRef<boolean>;
   activeDownloadLabel: ComputedRef<string>;
   activeDownloadPercent: ComputedRef<string>;
   modelsHeaderStatus: ComputedRef<ModelsHeaderStatus>;
@@ -81,6 +95,7 @@ export function useModelManagerConfig(
     diskCheckStatus,
     diskCheckError,
     sttDownloadState,
+    verifyingIds,
     installedQuantsCount
   } = options;
 
@@ -120,10 +135,64 @@ export function useModelManagerConfig(
     return found ? { id: found[0], ...found[1] } : null;
   });
 
-  const hasAnyActiveDownload = computed(() => downloadStore.isDownloading || Boolean(activeSttDownload.value));
-  const activeDownloadLabel = computed(() => activeSttDownload.value?.id || downloadStore.currentFilename || 'модель');
+  const activeLlmDownload = computed<{ filename: string; percent: string } | null>(() => {
+    const isLlmActive = Boolean(
+      downloadStore.hasActiveLlmDownload ??
+        downloadStore.isLlmDownloading ??
+        (downloadStore.isDownloading && downloadStore.taskType === 'download')
+    );
+    if (!isLlmActive) return null;
+    const filename =
+      downloadStore.activeLlmDownloadFilename ||
+      downloadStore.llmDownloadFilename ||
+      downloadStore.currentFilename ||
+      'модель';
+    const percent = downloadStore.llmProgressPercent ?? downloadStore.progressPercent;
+    return { filename, percent };
+  });
+
+  const activeSttVerification = computed<ActiveSttVerification | null>(() => {
+    const firstId = verifyingIds.value.values().next().value;
+    if (!firstId) return null;
+    return {
+      id: firstId,
+      isCancellable: isSttVerificationCancellable(firstId)
+    };
+  });
+
+  const hasAnyActiveDownload = computed(() =>
+    Boolean(activeSttDownload.value || activeLlmDownload.value)
+  );
+
+  const isActiveDownloadTelemetryOwned = computed(() => {
+    if (activeSttDownload.value) {
+      return (
+        downloadStore.isDownloading &&
+        downloadStore.taskType === 'stt-download' &&
+        downloadStore.currentFilename === activeSttDownload.value.id
+      );
+    }
+    if (activeLlmDownload.value) {
+      return (
+        downloadStore.isDownloading &&
+        downloadStore.taskType === 'download' &&
+        downloadStore.currentFilename === activeLlmDownload.value.filename
+      );
+    }
+    return false;
+  });
+
+  const activeDownloadLabel = computed(() => {
+    if (activeSttDownload.value) return activeSttDownload.value.id;
+    if (activeLlmDownload.value) return activeLlmDownload.value.filename;
+    if (activeSttVerification.value) return activeSttVerification.value.id;
+    return downloadStore.currentFilename || 'модель';
+  });
+
   const activeDownloadPercent = computed(() => {
     if (activeSttDownload.value) return String(Math.round(activeSttDownload.value.percent || 0));
+    if (activeLlmDownload.value) return activeLlmDownload.value.percent;
+    if (activeSttVerification.value) return '0';
     return downloadStore.progressPercent;
   });
 
@@ -131,6 +200,12 @@ export function useModelManagerConfig(
     if (hasAnyActiveDownload.value) {
       return {
         label: downloadStore.isPausedForVoice ? 'ПАУЗА (ГОЛОС)' : `ЗАГРУЗКА ${activeDownloadPercent.value}%`,
+        tone: 'warn'
+      };
+    }
+    if (activeSttVerification.value) {
+      return {
+        label: 'ПРОВЕРКА SHA-256',
         tone: 'warn'
       };
     }
@@ -226,7 +301,9 @@ export function useModelManagerConfig(
     totalModelsCount,
     filteredModels,
     activeSttDownload,
+    activeSttVerification,
     hasAnyActiveDownload,
+    isActiveDownloadTelemetryOwned,
     activeDownloadLabel,
     activeDownloadPercent,
     modelsHeaderStatus,

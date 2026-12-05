@@ -92,27 +92,38 @@
       title="Очередь загрузок и состояние весов"
       description="Контроль текущих потоков скачивания моделей и проверка установленных архивов на диске."
     >
-      <!-- Активная панель скачивания (LLM или STT) -->
+      <!-- Активная панель скачивания или проверки SHA-256 (LLM или STT) -->
       <div
-        v-if="hasAnyActiveDownload"
+        v-if="hasAnyActiveDownload || activeSttVerification"
         class="p-4 rounded-[16px] bg-[var(--arc-block)] border flex flex-col gap-2.5"
-        :class="downloadStore.isPausedForVoice ? 'border-[var(--status-warn)]/40' : 'border-[var(--status-ok)]/35'"
+        :class="!hasAnyActiveDownload || downloadStore.isPausedForVoice ? 'border-[var(--status-warn)]/40' : 'border-[var(--status-ok)]/35'"
         :style="{
           background: 'linear-gradient(180deg, #121212 0%, #0D0D0D 100%)',
           boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)'
         }"
       >
         <div class="flex items-center justify-between gap-2 text-xs font-mono tabular-nums">
-          <span :class="downloadStore.isPausedForVoice ? 'text-[var(--status-warn)]' : 'text-[var(--status-ok)]'" class="flex items-center gap-2 min-w-0">
-            <Loader2 class="w-4 h-4 shrink-0" :class="downloadStore.isPausedForVoice ? 'text-[var(--status-warn)]' : 'animate-spin'" />
-            <span v-if="downloadStore.isPausedForVoice" class="font-bold text-[var(--status-warn)] truncate">Загрузка приостановлена: активен голосовой ввод</span>
+          <span :class="!hasAnyActiveDownload || downloadStore.isPausedForVoice ? 'text-[var(--status-warn)]' : 'text-[var(--status-ok)]'" class="flex items-center gap-2 min-w-0">
+            <Loader2 class="w-4 h-4 shrink-0" :class="hasAnyActiveDownload && downloadStore.isPausedForVoice ? 'text-[var(--status-warn)]' : 'animate-spin'" />
+            <span v-if="!hasAnyActiveDownload && activeSttVerification" class="font-semibold text-[var(--arc-text-primary)] truncate">Проверка SHA-256: {{ activeDownloadLabel }}</span>
+            <span v-else-if="downloadStore.isPausedForVoice" class="font-bold text-[var(--status-warn)] truncate">Загрузка приостановлена: активен голосовой ввод</span>
             <span v-else class="font-semibold text-[var(--arc-text-primary)] truncate">Загрузка файла: {{ activeDownloadLabel }}</span>
           </span>
           <div class="flex items-center gap-2.5 shrink-0">
-            <span class="text-[var(--arc-text-primary)] font-bold">{{ activeDownloadPercent }}%</span>
+            <template v-if="hasAnyActiveDownload">
+              <span class="text-[var(--arc-text-primary)] font-bold">{{ activeDownloadPercent }}%</span>
+              <button
+                type="button"
+                @click="cancelActiveDownload()"
+                class="px-2.5 py-0.5 rounded-[7px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--status-err)] text-xs font-mono uppercase transition cursor-pointer"
+              >
+                Отменить
+              </button>
+            </template>
             <button
+              v-else-if="activeSttVerification?.isCancellable"
               type="button"
-              @click="cancelActiveDownload"
+              @click="cancelActiveDownload(activeSttVerification.id)"
               class="px-2.5 py-0.5 rounded-[7px] bg-[var(--arc-plane)] hover:bg-[var(--arc-hover)] border border-[var(--arc-hairline)] text-[var(--arc-text-secondary)] hover:text-[var(--status-err)] text-xs font-mono uppercase transition cursor-pointer"
             >
               Отменить
@@ -120,7 +131,7 @@
           </div>
         </div>
 
-        <div class="w-full h-2 bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-full overflow-hidden">
+        <div v-if="hasAnyActiveDownload" class="w-full h-2 bg-[var(--arc-input)] border border-[var(--arc-hairline)] rounded-full overflow-hidden">
           <div
             class="h-full transition duration-300 rounded-full"
             :class="downloadStore.isPausedForVoice ? 'bg-[var(--status-warn)]' : 'bg-[var(--status-ok)]'"
@@ -128,7 +139,7 @@
           ></div>
         </div>
 
-        <div class="flex justify-between items-center text-xs font-mono text-[var(--arc-text-muted)] tabular-nums">
+        <div v-if="hasAnyActiveDownload && isActiveDownloadTelemetryOwned" class="flex justify-between items-center text-xs font-mono text-[var(--arc-text-muted)] tabular-nums">
           <span>Скорость: {{ downloadStore.isPausedForVoice ? '0 КБ/с (Пауза)' : downloadStore.downloadSpeedFormatted }}</span>
           <span>{{ downloadStore.isPausedForVoice ? 'Приоритет канала: Голос' : `Осталось: ${downloadStore.estimatedTimeFormatted}` }}</span>
         </div>
@@ -343,7 +354,7 @@ const {
   downloadStore, systemRamGb, systemVramGb, useGpuCalc, targetMemoryGb,
   diskCheckStatus, diskCheckError, downloadState, modelIntegrityMap,
   quantStateMap, sttDownloadState, ttsVerificationStatus, confirmLowRam,
-  downloadActionError, installedQuantsCount, compatibleCount,
+  downloadActionError, installedQuantsCount, compatibleCount, verifyingIds,
   isQuantDownloading, getQuantProgress, cancelActiveDownload,
   checkAllStatuses, downloadQuant, initializeSession
 } = useModelHubSession();
@@ -351,17 +362,11 @@ const {
 const {
   activeFilter, searchQuery, sortBy, sizeFilter, onlyCompatible, filters,
   setSortBy, setSizeFilter, resetFilters, totalModelsCount, filteredModels,
-  hasAnyActiveDownload, activeDownloadLabel, activeDownloadPercent,
-  modelsHeaderStatus, diskBannerStyle
+  activeSttVerification, hasAnyActiveDownload, isActiveDownloadTelemetryOwned,
+  activeDownloadLabel, activeDownloadPercent, modelsHeaderStatus, diskBannerStyle
 } = useModelManagerConfig({
-  downloadStore,
-  systemVramGb,
-  useGpuCalc,
-  targetMemoryGb,
-  diskCheckStatus,
-  diskCheckError,
-  sttDownloadState,
-  installedQuantsCount
+  downloadStore, systemVramGb, useGpuCalc, targetMemoryGb, diskCheckStatus,
+  diskCheckError, sttDownloadState, verifyingIds, installedQuantsCount
 });
 
 const canOpenDataFolder = computed(() => typeof window !== 'undefined' && typeof (window.api as any)?.openDataFolder === 'function');

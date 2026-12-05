@@ -16,14 +16,21 @@ describe('useModelManagerConfig', () => {
   let diskCheckStatus: ReturnType<typeof ref<DiskCheckStatus>>;
   let diskCheckError: ReturnType<typeof ref<string | null>>;
   let sttDownloadState: ReturnType<typeof ref<Record<string, SttDownloadEntry>>>;
+  let verifyingIds: ReturnType<typeof ref<Set<string>>>;
   let installedQuantsCount: ReturnType<typeof ref<number>>;
 
   beforeEach(() => {
     downloadStore = reactive({
       isDownloading: false,
+      taskType: null,
       currentFilename: '',
       progressPercent: '0.0',
-      isPausedForVoice: false
+      isPausedForVoice: false,
+      isLlmDownloading: false,
+      llmDownloadFilename: '',
+      llmProgressPercent: '0.0',
+      hasActiveLlmDownload: false,
+      activeLlmDownloadFilename: ''
     });
     systemVramGb = ref<number | null>(null);
     useGpuCalc = ref(false);
@@ -31,6 +38,7 @@ describe('useModelManagerConfig', () => {
     diskCheckStatus = ref<DiskCheckStatus>('IDLE');
     diskCheckError = ref<string | null>(null);
     sttDownloadState = ref<Record<string, SttDownloadEntry>>({});
+    verifyingIds = ref<Set<string>>(new Set());
     installedQuantsCount = ref(0);
   });
 
@@ -43,6 +51,7 @@ describe('useModelManagerConfig', () => {
       diskCheckStatus,
       diskCheckError,
       sttDownloadState,
+      verifyingIds,
       installedQuantsCount
     });
 
@@ -195,20 +204,29 @@ describe('useModelManagerConfig', () => {
   });
 
   describe('download presentation and modelsHeaderStatus priority', () => {
-    it('selects the first active STT download and falls back to LLM downloadStore when no STT download is active', () => {
+    it('selects the first active STT download, falls back to independent LLM state, and tracks telemetry slot ownership', () => {
       const config = createConfig();
 
       expect(config.activeSttDownload.value).toBeNull();
+      expect(config.activeSttVerification.value).toBeNull();
       expect(config.hasAnyActiveDownload.value).toBe(false);
+      expect(config.isActiveDownloadTelemetryOwned.value).toBe(false);
       expect(config.activeDownloadLabel.value).toBe('модель');
       expect(config.activeDownloadPercent.value).toBe('0.0');
 
-      // LLM download active
+      // LLM download active and owning the shared telemetry slot
       downloadStore.isDownloading = true;
+      downloadStore.taskType = 'download';
       downloadStore.currentFilename = 'llama-3-8b-instruct-q4_k_m.gguf';
       downloadStore.progressPercent = '42.5';
+      downloadStore.isLlmDownloading = true;
+      downloadStore.hasActiveLlmDownload = true;
+      downloadStore.llmDownloadFilename = 'llama-3-8b-instruct-q4_k_m.gguf';
+      downloadStore.activeLlmDownloadFilename = 'llama-3-8b-instruct-q4_k_m.gguf';
+      downloadStore.llmProgressPercent = '42.5';
 
       expect(config.hasAnyActiveDownload.value).toBe(true);
+      expect(config.isActiveDownloadTelemetryOwned.value).toBe(true);
       expect(config.activeDownloadLabel.value).toBe('llama-3-8b-instruct-q4_k_m.gguf');
       expect(config.activeDownloadPercent.value).toBe('42.5');
 
@@ -226,33 +244,55 @@ describe('useModelManagerConfig', () => {
       });
       expect(config.activeDownloadLabel.value).toBe('zipformer-ru');
       expect(config.activeDownloadPercent.value).toBe('68');
+      // Since downloadStore slot is still owned by LLM ('download'), STT does not own telemetry slot
+      expect(config.isActiveDownloadTelemetryOwned.value).toBe(false);
+
+      // When zipformer-ru owns the shared STT slot, isActiveDownloadTelemetryOwned becomes true
+      downloadStore.taskType = 'stt-download';
+      downloadStore.currentFilename = 'zipformer-ru';
+      expect(config.isActiveDownloadTelemetryOwned.value).toBe(true);
     });
 
-    it('enforces exact modelsHeaderStatus priority chain and paused-for-voice label', () => {
+    it('exposes activeSttVerification with isCancellable=true only for gigaam-ctc and enforces priority order', () => {
       const config = createConfig();
 
-      // 6. Default (IDLE) -> НЕ ПРОВЕРЕНО
+      // 7. Default (IDLE) -> НЕ ПРОВЕРЕНО
       expect(config.modelsHeaderStatus.value).toEqual({ label: 'НЕ ПРОВЕРЕНО', tone: 'off' });
 
-      // 5. SYNCED -> НА ДИСКЕ: N
+      // 6. SYNCED -> НА ДИСКЕ: N
       diskCheckStatus.value = 'SYNCED';
       installedQuantsCount.value = 4;
       expect(config.modelsHeaderStatus.value).toEqual({ label: 'НА ДИСКЕ: 4', tone: 'ok' });
 
-      // 4. UNAVAILABLE -> IPC НЕДОСТУПЕН
+      // 5. UNAVAILABLE -> IPC НЕДОСТУПЕН
       diskCheckStatus.value = 'UNAVAILABLE';
       expect(config.modelsHeaderStatus.value).toEqual({ label: 'IPC НЕДОСТУПЕН', tone: 'warn' });
 
-      // 3. ERROR -> ОШИБКА ДИСКА
+      // 4. ERROR -> ОШИБКА ДИСКА
       diskCheckStatus.value = 'ERROR';
       expect(config.modelsHeaderStatus.value).toEqual({ label: 'ОШИБКА ДИСКА', tone: 'err' });
 
-      // 2. CHECKING -> ПРОВЕРКА ДИСКА
+      // 3. CHECKING -> ПРОВЕРКА ДИСКА
       diskCheckStatus.value = 'CHECKING';
       expect(config.modelsHeaderStatus.value).toEqual({ label: 'ПРОВЕРКА ДИСКА', tone: 'warn' });
 
-      // 1. Active download overrides any diskCheckStatus
+      // 2. Active STT verification overrides diskCheckStatus with ПРОВЕРКА SHA-256
+      verifyingIds.value = new Set(['zipformer-ru']);
+      expect(config.activeSttVerification.value).toEqual({ id: 'zipformer-ru', isCancellable: false });
+      expect(config.hasAnyActiveDownload.value).toBe(false);
+      expect(config.activeDownloadLabel.value).toBe('zipformer-ru');
+      expect(config.activeDownloadPercent.value).toBe('0');
+      expect(config.modelsHeaderStatus.value).toEqual({ label: 'ПРОВЕРКА SHA-256', tone: 'warn' });
+
+      verifyingIds.value = new Set(['gigaam-ctc']);
+      expect(config.activeSttVerification.value).toEqual({ id: 'gigaam-ctc', isCancellable: true });
+
+      // 1. Active download (LLM or STT) overrides activeSttVerification
       downloadStore.isDownloading = true;
+      downloadStore.taskType = 'download';
+      downloadStore.hasActiveLlmDownload = true;
+      downloadStore.activeLlmDownloadFilename = 'qwen1.5-0.5b-chat-q4_k_m.gguf';
+      downloadStore.llmProgressPercent = '55.0';
       downloadStore.progressPercent = '55.0';
       expect(config.modelsHeaderStatus.value).toEqual({ label: 'ЗАГРУЗКА 55.0%', tone: 'warn' });
 

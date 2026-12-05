@@ -190,6 +190,14 @@ const getReadyBadgeTone = (quantId: string): 'ok' | 'warn' => {
                 <Loader2 class="w-3.5 h-3.5 animate-spin" />
                 <span>Проверка...</span>
               </span>
+              <span
+                v-else-if="getQuantSnapshot(q.id)?.setupState === 'verifying'"
+                class="px-2.5 py-1.5 bg-[var(--arc-block)] border border-[var(--status-warn)]/35 text-[var(--status-warn)] text-xs font-mono rounded-lg flex items-center gap-1.5"
+                :title="getQuantSnapshot(q.id)?.detail"
+              >
+                <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                <span>Проверка SHA-256...</span>
+              </span>
               <span 
                 v-else-if="isDownloadedReady(q.id)" 
                 class="text-xs font-mono font-semibold bg-[var(--arc-block)] px-2.5 py-1.5 rounded-lg border flex items-center gap-1.5"

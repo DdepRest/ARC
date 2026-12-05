@@ -214,7 +214,8 @@ const checkOllamaModel = async () => {
 const downloadOllamaModel = async () => {
   showOllamaDialog.value = false;
   const store = useModelDownloadStore();
-  store.updateProgress(0, 100, `Ollama: ${ollamaModelName.value}`);
+  const targetName = `Ollama: ${ollamaModelName.value}`;
+  store.startLlmDownload(targetName, 100);
   
   try {
     const response = await fetch('http://127.0.0.1:11434/api/pull', {
@@ -238,17 +239,17 @@ const downloadOllamaModel = async () => {
         try {
           const data = JSON.parse(line);
           if (data.total && data.completed) {
-            store.updateProgress(data.completed, data.total, `Ollama: ${ollamaModelName.value}`);
+            store.updateProgress(data.completed, data.total, targetName);
           } else if (data.status === 'success') {
-            store.finishDownload();
+            store.finishLlmDownload(targetName);
           }
         } catch (e) { logger.warn('Ignored error in catch', e); }
       }
     }
-    store.finishDownload();
+    store.finishLlmDownload(targetName);
   } catch (e) {
     console.error('Failed to pull Ollama model', e);
-    store.finishDownload();
+    store.finishLlmDownload(targetName);
   }
 };
 
@@ -330,6 +331,7 @@ let unsubStopAudio: any = null;
 let unsubTimerAction: any = null;
 let unsubVkConnectionStatus: (() => void) | null = null;
 let unsubVkStatus: (() => void) | null = null;
+let unsubModelDownloadProgress: (() => void) | null = null;
 
 const stopAmbientSoundscape = () => {
   if (ambientOscillators.length > 0) {
@@ -480,13 +482,6 @@ onMounted(() => {
       }
     });
     
-    if ((window.api as any).onModelDownloadProgress) {
-      (window.api as any).onModelDownloadProgress((data: any) => {
-        const store = useModelDownloadStore();
-        store.updateProgress(data.bytes_done, data.total_bytes, data.filename, data.error);
-      });
-    }
-
     if ((window.api as any).onLlmFallbackRequired) {
       (window.api as any).onLlmFallbackRequired((data: any) => {
         const store = useModelDownloadStore();
@@ -519,6 +514,13 @@ onMounted(() => {
       isAppReady.value = true;
       void checkStartupIntegrityStatus();
     }, 1500);
+  }
+
+  if (window.api && typeof (window.api as any).onModelDownloadProgress === 'function') {
+    unsubModelDownloadProgress = (window.api as any).onModelDownloadProgress((data: any) => {
+      const store = useModelDownloadStore();
+      store.updateProgress(data.bytes_done, data.total_bytes, data.filename, data.error);
+    });
   }
 
   // Global safety fallback: Always start the app after a reasonable maximum time (e.g. 2s)
@@ -820,6 +822,10 @@ onUnmounted(() => {
     unsubModelLoading();
     if (unsubSttProgress) unsubSttProgress();
   if (unsubVkStatus) unsubVkStatus();
+  if (typeof unsubModelDownloadProgress === 'function') {
+    unsubModelDownloadProgress();
+    unsubModelDownloadProgress = null;
+  }
   if (musicAudio) {
     try { musicAudio.pause(); } catch (_) { logger.warn('Ignored error in catch', _); }
     musicAudio = null;

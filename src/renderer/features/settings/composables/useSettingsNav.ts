@@ -320,9 +320,13 @@ export function useSettingsNav() {
       const aiStore = useAiConfigStore();
       const localSession = getLocalEngineSessionState();
       const hubSession = useModelHubSession();
+      const hasActiveLlm = Boolean(
+        hubSession.downloadStore.hasActiveLlmDownload ??
+          (hubSession.downloadStore.isDownloading && hubSession.downloadStore.taskType === 'download')
+      );
       const hasActiveDownload =
-        hubSession.downloadStore.isDownloading ||
-        Object.values(hubSession.sttDownloadState.value).some((s) => s?.downloading);
+        hasActiveLlm || Object.values(hubSession.sttDownloadState.value).some((s) => s?.downloading);
+      const hasActiveVerification = hubSession.verifyingIds.value.size > 0;
 
       return computeAiSectionStatuses({
         forcedOfflineMode: settingsStore.forcedOfflineMode,
@@ -343,7 +347,8 @@ export function useSettingsNav() {
         verifiedInference: localSession.verifiedInference.value,
         diskCheckStatus: hubSession.diskCheckStatus.value,
         installedQuantsCount: hubSession.installedQuantsCount.value,
-        hasActiveDownload
+        hasActiveDownload,
+        hasActiveVerification
       });
     } catch {
       return null;
